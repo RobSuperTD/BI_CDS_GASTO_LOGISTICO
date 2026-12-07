@@ -113,15 +113,64 @@ Dockerfile, deploy.sh, deploy.conf, requirements.txt   publicación en el servid
 Para agregar una tabla basta una llamada a `ui.tabla` con sus columnas como `(título, campo, tipo)`: el tipo define
 cómo se pinta en pantalla y el formato con el que baja a Excel.
 
-## Antes de desplegar
+## Entrega para publicación
+El tablero se publica en el servidor de BI (EC2 Linux), detrás de MS_BI, y la publicación se pide por ticket. La app no
+maneja login: la sesión y el permiso los resuelve MS_BI.
+
+| Dato | Valor |
+|---|---|
+| Repositorio | `juanfernandopatino/BI_CDS_GASTO_LOGISTICO`, rama `main` |
+| `APP_NAME` | `Dash_Costo_Logistico` |
+| `RUTA` | `CostoLogistico` → `https://app.administracionsuper.com:8443/BI/CostoLogistico/` |
+| `PUERTO` | `8506` (propuesto; confirmar que está libre) |
+| `PERMISO_ID` | por asignar: lo define quien administra los permisos de CONECTA |
+
+**Pasos para quien lo monta**
 1. Subir a `/opt/apps/Dash_Costo_Logistico/`: `app/`, `.streamlit/` (trae la ruta `/BI/CostoLogistico`; sin ella la
    imagen no construye), `Dockerfile`, `.dockerignore`, `requirements.txt`, `deploy.sh` y `deploy.conf`.
-2. Crear en el servidor `/opt/config/Dash_Costo_Logistico/.env` con las variables `SF_*` **sin comillas** y dejar la
-   llave `.p8` en esa misma carpeta. `deploy.sh` monta la carpeta en el contenedor (solo lectura, misma ruta), así que
+2. Crear `/opt/config/Dash_Costo_Logistico/.env` con las variables `SF_USER`, `SF_ACCOUNT`, `SF_PRIVATE_KEY_PATH`,
+   `SF_ROLE` y `SF_WAREHOUSE` **sin comillas**, y dejar la llave `.p8` en esa misma carpeta. `deploy.sh` monta la
+   carpeta en el contenedor (solo lectura, misma ruta), así que
    `SF_PRIVATE_KEY_PATH=/opt/config/Dash_Costo_Logistico/<llave>.p8`.
-3. Registrar el permiso en `/opt/config/MS_BI/permisos.json` para `/BI/CostoLogistico`.
-4. Confirmar que el puerto de `deploy.conf` (8506) está libre y agregar el `location` de Nginx con WebSocket.
-5. `./deploy.sh`
+3. Registrar el permiso en `/opt/config/MS_BI/permisos.json` (`"/BI/CostoLogistico": "<PERMISO_ID>"`) y reiniciar
+   MS_BI (`docker restart ms_bi`).
+4. Confirmar que el puerto 8506 está libre y desplegar:
+   `sed -i 's/\r$//' deploy.sh deploy.conf && chmod +x deploy.sh && ./deploy.sh`. El healthcheck debe dar 200 en
+   `/BI/CostoLogistico/_stcore/health`.
+5. Agregar en el Nginx del EC2 (`/etc/nginx/conf.d/bi-backend.conf`) el bloque de abajo y recargar
+   (`sudo nginx -t && sudo systemctl reload nginx`). El Nginx de Windows no se toca.
+6. Agregar el enlace en el hub de CONECTA.
+
+```nginx
+location = /BI/CostoLogistico { return 301 /BI/CostoLogistico/; }
+
+location /BI/CostoLogistico/ {
+    auth_request /_authcheck;
+    error_page 401 = @login;
+    error_page 403 /__forbidden.html;
+
+    proxy_pass http://127.0.0.1:8506;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade            $http_upgrade;
+    proxy_set_header Connection         "upgrade";
+    proxy_set_header Host               $host;
+    proxy_set_header X-Real-IP          $remote_addr;
+    proxy_set_header X-Forwarded-For    $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto  $scheme;
+    proxy_read_timeout 3600s;
+    proxy_send_timeout 3600s;
+}
+```
+
+**Diferencias frente al instructivo genérico**
+- Hay que subir también la carpeta `.streamlit/` y el `.dockerignore`: el instructivo no los lista.
+- Las credenciales van como `.env` + llave `.p8` en `/opt/config/Dash_Costo_Logistico/`, no como `secrets.toml`.
+- Snowflake: usuario de servicio con llave `.p8` (un usuario personal pide el autenticador Duo). Su rol debe poder leer
+  `DB_EXCELENCIAYEFECTIVIDADORGANIZACIONAL`, `DB_GENERACIONVALOR` y `DB_DESARROLLOMARCASYMERCADOS`.
+- Nunca van credenciales, `.env` ni llaves en el repositorio ni en el ticket.
+
+**Lo que no se puede probar antes:** la construcción de la imagen Docker y la conexión a Snowflake desde el servidor
+se confirman en el primer despliegue.
 
 El contenedor corre con hora de Colombia (`TZ=America/Bogota` en el `Dockerfile`): de ahí sale "Datos actualizados al".
 `requirements.txt` trae las mismas versiones fijas del tablero de OTIF (las que ya corren en el servidor). La prueba en

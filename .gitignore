@@ -1,6 +1,8 @@
 .env
 .env.*
 *.p8
+*.pem
+*.ppk
 __pycache__/
 *.pyc
 *.log
