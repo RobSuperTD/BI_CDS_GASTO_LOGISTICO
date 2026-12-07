@@ -2,9 +2,12 @@
 
 La consulta es una sola: app/sql/costo_logistico_por_cliente.sql. Ese archivo tiene las reglas
 de venta, gasto y reparto validadas contra SAP (ZSD010 y VI11) y se puede correr tal cual en
-Snowflake: da una fila por mes y cliente. El tablero usa las mismas reglas (todo lo que va antes
-de POR_CLIENTE) y cambia solo el SELECT final, para traer una fila por transporte y cliente: con
-ese detalle los filtros, los conteos y el histórico de un cliente se calculan aquí, en pandas.
+Snowflake: da una fila por mes y cliente. El tablero usa las mismas reglas y el mismo periodo
+(todo lo que va antes de POR_CLIENTE) y cambia solo el SELECT final, para traer una fila por
+transporte y cliente: con ese detalle los filtros, los conteos y el histórico de un cliente se
+calculan aquí, en pandas.
+
+  - Periodo: los últimos seis meses completos, sin el mes en curso. Lo calcula la consulta.
 
   - El gasto de cada transporte se reparte entre sus entregas según las pacas equivalentes
     (todo llevado a pacas: una bolsa pesa su fracción de paca).
@@ -19,8 +22,7 @@ ese detalle los filtros, los conteos y el histórico de un cliente se calculan a
 from __future__ import annotations
 
 import os
-import re
-from datetime import date, datetime
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -36,10 +38,6 @@ UMBRAL_DEFECTO = 5.0  # meta de Logística: % sobre la venta a partir del cual s
 SOBRE, DENTRO, SIN_GASTO = "Sobre el umbral", "Dentro del umbral", "Sin gasto"
 ESTADOS = [SOBRE, DENTRO, SIN_GASTO]
 
-# Tope inferior de carga (fecha del documento de transporte): las reglas están validadas contra SAP
-# desde junio de 2026. Ajustar aquí si se necesita ampliar la ventana.
-FECHA_MINIMA = "2026-06-01"
-
 # ============================================================================ Snowflake
 # En local, las variables SF_* se leen del .env de la ruta fija (solo esas cinco); en el servidor
 # ese archivo no existe y llegan como variables de entorno del contenedor.
@@ -51,7 +49,6 @@ if os.path.exists(RUTA_ENV):
             os.environ[_variable] = _env[_variable]
 
 RUTA_SQL = Path(__file__).parent / "sql" / "costo_logistico_por_cliente.sql"
-_PERIODO = re.compile(r"TO_DATE\('\d{4}-\d{2}-\d{2}'\) AS FECHA_DESDE, TO_DATE\('\d{4}-\d{2}-\d{2}'\) AS FECHA_HASTA")
 _CORTE = "POR_CLIENTE AS ("
 
 # Una fila por transporte y cliente, con la parte del gasto del transporte que le toca.
@@ -88,12 +85,12 @@ GROUP BY 1, 2, 3, 4, 5, 6, P.ID_PEDIDO IS NULL
 """
 
 
-def sql_tablero(desde: str, hasta: str) -> str:
-    """La consulta validada, con el periodo pedido y el SELECT final del tablero."""
+def sql_tablero() -> str:
+    """La consulta validada, con su mismo periodo (los últimos seis meses completos, sin el mes en
+    curso: lo calcula el CTE PARAMETRO) y el SELECT final del tablero."""
     sql = RUTA_SQL.read_text(encoding="utf-8-sig")
-    if len(_PERIODO.findall(sql)) != 1 or _CORTE not in sql:
-        raise ValueError(f"{RUTA_SQL.name}: no se encontró el periodo de PARAMETRO o el CTE POR_CLIENTE.")
-    sql = _PERIODO.sub(f"TO_DATE('{desde}') AS FECHA_DESDE, TO_DATE('{hasta}') AS FECHA_HASTA", sql)
+    if _CORTE not in sql:
+        raise ValueError(f"{RUTA_SQL.name}: no se encontró el CTE POR_CLIENTE.")
     return sql.split(_CORTE, 1)[0].rstrip().rstrip(",") + SELECT_TABLERO
 
 
@@ -150,8 +147,8 @@ def preparar(crudo: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 
 @st.cache_data(ttl=3600, show_spinner=False)
 def cargar_datos() -> dict:
-    """Transportes desde FECHA_MINIMA hasta hoy, ya preparados, con la hora de la carga (caché de 1 hora)."""
-    tabla, sin_pedido = preparar(_consultar(sql_tablero(FECHA_MINIMA, date.today().isoformat())))
+    """Transportes de los últimos seis meses completos, ya preparados, con la hora de la carga (caché de 1 hora)."""
+    tabla, sin_pedido = preparar(_consultar(sql_tablero()))
     return {"tabla": tabla, "sin_pedido": sin_pedido, "actualizado": datetime.now()}
 
 

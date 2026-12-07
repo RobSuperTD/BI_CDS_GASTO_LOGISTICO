@@ -5,7 +5,8 @@
    cliente, repartiendo el gasto de cada orden de transporte entre los clientes que
    viajaron en ella, y expresarlo como porcentaje sobre la venta.
 
-   Periodo: fecha del documento de transporte ("Fe Doc Trans"), en el CTE PARAMETRO.
+   Periodo: los últimos seis meses completos, sin el mes en curso, por fecha del documento
+   de transporte ("Fe Doc Trans"). Se calcula solo, en el CTE PARAMETRO.
    El gasto NO se filtra por fecha: cada transporte trae su liquidación aunque se haya
    hecho meses después. Los viajes sin gasto se cuentan aparte y no entran al porcentaje.
 
@@ -69,7 +70,11 @@
        Este cruce no tiene contraparte en SAP para validarlo entrega por entrega.
    Noviembre de 2026: gasto todavía incompleto (liquidaciones en curso). */
 WITH PARAMETRO AS (
-    SELECT TO_DATE('2026-06-01') AS FECHA_DESDE, TO_DATE('2026-06-30') AS FECHA_HASTA
+    -- Los últimos seis meses completos, sin el mes en curso (fecha de Colombia). El 7 de
+    -- diciembre de 2026 da del 1 de junio al 30 de noviembre de 2026; en enero se corre un mes.
+    -- Para un periodo fijo: SELECT TO_DATE('2026-06-01') AS FECHA_DESDE, TO_DATE('2026-06-30') AS FECHA_HASTA
+    SELECT DATEADD(MONTH, -6, MES_ACTUAL) AS FECHA_DESDE, DATEADD(DAY, -1, MES_ACTUAL) AS FECHA_HASTA
+    FROM (SELECT DATE_TRUNC('MONTH', CONVERT_TIMEZONE('America/Bogota', CURRENT_TIMESTAMP())::DATE) AS MES_ACTUAL)
 ),
 -- Filas del documento de transporte del periodo. Una entrega puede venir repetida con un
 -- pedido que no es el suyo: se depura más abajo, en ENTREGA_TRANSPORTE.

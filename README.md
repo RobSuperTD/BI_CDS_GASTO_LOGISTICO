@@ -35,7 +35,9 @@ recuerda en una nota bajo los filtros. El umbral se cambia en `UMBRAL_DEFECTO` (
 ## Reglas de negocio
 Las reglas de venta, gasto y reparto están en `app/sql/costo_logistico_por_cliente.sql` (documentadas en su encabezado y
 validadas contra SAP); `app/datos.py` solo filtra y suma.
-- **Periodo:** fecha del documento de transporte. El gasto no se filtra por fecha: cada transporte trae su liquidación
+- **Periodo:** los últimos seis meses completos, sin el mes en curso, por fecha del documento de transporte. Lo calcula
+  la consulta (CTE `PARAMETRO`) y se corre solo cada mes; el tablero usa ese mismo periodo. El mes en curso no se
+  muestra porque sus viajes todavía se están liquidando. El gasto no se filtra por fecha: cada transporte trae su liquidación
   aunque se haya hecho meses después.
 - **Gasto por transporte:** réplica de la VI11, una vez por gasto y posición. ZT05 flete, ZDES descargue, ZSTB standby,
   ZSAD adicionales; cualquier otro tipo (ruta adicional, cliente adicional, devolución, standby en CEDI, cargue) va a "Otros".
@@ -79,7 +81,7 @@ Contra los exports de la ZSD010 (por mes) y de la VI11 (liquidaciones hasta el 7
 | `DB_DESARROLLOMARCASYMERCADOS.PUBLIC.DMM_Cliente` | nombre, unidad comercial y población |
 | `DB_DESARROLLOMARCASYMERCADOS.PUBLIC.DMM_MarcaProducto` | unidades por paca de cada material (respaldo del reparto) |
 
-Solo se traen transportes desde `FECHA_MINIMA` (`app/datos.py`), una fila por transporte y cliente; el caché dura 1 hora.
+Se traen los transportes de los últimos seis meses completos, una fila por transporte y cliente; el caché dura 1 hora.
 
 **Aviso de datos incompletos.** `EEO_Pedido` se recarga por tramos durante el día y a ratos le faltan pedidos. Cuando
 pasa, el tablero muestra un aviso amarillo con el mes, las entregas y la venta que faltan: esas entregas no entran a
