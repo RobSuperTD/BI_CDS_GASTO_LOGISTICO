@@ -13,8 +13,10 @@ import datos
 import ui
 
 TITULO, SUBTITULO = "COSTO LOGÍSTICO POR CLIENTE", "Logística • Cadena de Suministros"
-OPCIONES_COSTO = ["Flete + descargue + standby", "Sumar adicionales y otros"]
 TOP_CLIENTES = 15
+# Definidos por Logística, no son filtros: al costo entra todo el gasto y el umbral es la meta.
+comp, umbral = list(datos.COMPONENTES), datos.UMBRAL_DEFECTO
+DETALLE_COSTO = " + ".join(datos.COMPONENTES.values()).capitalize()  # 'Flete + descargue + standby + adicionales + otros'
 
 st.set_page_config(page_title="Costo Logístico por Cliente", layout="wide")
 ui.estilos()
@@ -39,8 +41,7 @@ if not sin_pedido.empty:  # la tabla de pedidos de Snowflake tiene huecos en est
         "(tecla C para limpiar el caché).", icon="⚠️")
 
 # ============================================================================ filtros
-VACIOS = {"anios": (), "meses": (), "unidades": (), "clientes": (), "poblaciones": (), "estados": (),
-          "umbral": datos.UMBRAL_DEFECTO, "incluir_adicionales": False}
+VACIOS = {"anios": (), "meses": (), "unidades": (), "clientes": (), "poblaciones": (), "estados": ()}
 filtros = st.session_state.setdefault("filtros_aplicados", dict(VACIOS))  # al entrar: todo el periodo cargado
 
 
@@ -54,7 +55,7 @@ def selector(etiqueta: str, clave: str, opciones: list, titulo: bool = True, **k
 
 with st.form("filtros", border=False):
     sel = {}
-    fila1, fila2 = st.columns([1.7, 1, 1, 1, 1]), st.columns([1.7, 1, 1, 1, 1])
+    fila1 = st.columns([1.7, 1, 1, 1, 1, 0.8])
     with fila1[0]:
         st.markdown("**Año | Mes**")
         with st.container(key="fecha_filtro"):
@@ -71,19 +72,11 @@ with st.form("filtros", border=False):
         sel["poblaciones"] = selector("Población", "poblaciones", datos.opciones(tabla, "POBLACION"))
     with fila1[4]:
         sel["estados"] = selector("Estado Frente Al Umbral", "estados", datos.ESTADOS)
-    with fila2[0]:
-        st.markdown("**Costo Logístico**")
-        sel["incluir_adicionales"] = st.radio(
-            "Qué entra al costo logístico", OPCIONES_COSTO, horizontal=True, index=int(filtros["incluir_adicionales"]),
-            label_visibility="collapsed", key="filtros_modo_costo") == OPCIONES_COSTO[1]
-    with fila2[1]:
-        st.markdown("**Umbral (% Sobre La Venta)**")
-        sel["umbral"] = st.number_input(
-            "Umbral", min_value=0.0, max_value=100.0, value=float(filtros["umbral"]), step=0.5, format="%.1f",
-            label_visibility="collapsed", key="filtros_umbral")
-    with fila2[4]:
+    with fila1[5]:
         st.markdown("**&nbsp;**")
         aplicar = st.form_submit_button("Aplicar filtros", type="primary", width="stretch")
+    st.caption(f"Definición de Logística: costo logístico = {DETALLE_COSTO.lower()}; venta = facturado menos notas "
+               f"crédito; umbral = {ui.umbral_texto(umbral)} sobre la venta (la meta).")
 
 if aplicar and sel != filtros:
     st.session_state["filtros_aplicados"] = sel
@@ -93,13 +86,13 @@ v = datos.vista(tabla, filtros)
 if not v["hay_datos"]:
     st.info("Sin registros para los filtros seleccionados.")
     st.stop()
-t, comp, umbral, meses, clientes = v["total"], v["componentes"], v["umbral"], v["meses"], v["clientes"]
-DETALLE_COSTO = "Flete + descargue + standby" + (" + adicionales + otros" if filtros["incluir_adicionales"] else "")
+t, meses, clientes = v["total"], v["meses"], v["clientes"]
 
 # ============================================================================ KPIs
 ui.titulo_seccion("RESUMEN DEL PERIODO")
 kpis = [
-    ("Venta", ui.millones(t["VENTA"]), f"{ui.porcentaje(t['pct_venta_con_gasto'])} en viajes con gasto", None),
+    ("Venta", ui.millones(t["VENTA"]),
+     f"Ya sin notas crédito · {ui.porcentaje(t['pct_venta_con_gasto'])} en viajes con gasto", None),
     ("Costo logístico", ui.millones(t["COSTO"]), DETALLE_COSTO, None),
     ("% costo logístico", ui.porcentaje(t["pct_costo"]) or "Sin gasto",
      f"Umbral {ui.umbral_texto(umbral)} · sobre la venta de viajes con gasto",
@@ -128,9 +121,11 @@ st.caption("El mes es el del documento de transporte. Los meses más recientes p
 # Columnas: (título, campo, tipo). El tipo define cómo se pinta en pantalla y el formato en Excel.
 GASTO = [(nombre, campo, "moneda") for campo, nombre in datos.COMPONENTES.items()]
 TRANSPORTES = [("Transportes", "transportes", "entero"), ("Transportes Sin Gasto", "transportes_sin_gasto", "entero")]
-COSTO = [("Venta", "VENTA", "moneda"), ("Venta De Viajes Con Gasto", "VENTA_CON_GASTO", "moneda"),
+VENTA = [("Venta Facturada", "VENTA_FACTURADA", "moneda"), ("Notas Crédito", "NOTAS_CREDITO", "moneda"),
+         ("Venta", "VENTA", "moneda")]  # venta = facturado menos notas crédito
+COSTO = [*VENTA, ("Venta De Viajes Con Gasto", "VENTA_CON_GASTO", "moneda"),
          ("% Venta Con Gasto", "pct_venta_con_gasto", "pct"), *GASTO, ("Costo Logístico", "COSTO", "total"),
-         ("% Flete", "pct_flete", "pct"), ("% Descargue", "pct_descargue", "pct"), ("% Standby", "pct_standby", "pct"),
+         *[(f"% {nombre}", f"pct_{campo.lower()}", "pct") for campo, nombre in datos.COMPONENTES.items()],
          ("% Costo Logístico", "pct_costo", "pastilla")]
 VOLUMEN = [("Entregas", "ENTREGAS", "entero"), ("Pacas", "PACAS", "entero"), ("Bolsas", "BOLSAS", "entero"),
            ("Pacas Equivalentes", "PACAS_EQUIVALENTES", "decimal")]  # todo llevado a pacas: la base del reparto
@@ -140,8 +135,9 @@ with ui.tarjeta("Por unidad comercial"):
         v["unidades"], "costo_logistico_unidad_comercial", umbral=umbral, total=t,
         columnas=[("Unidad Comercial", "UNIDAD_COMERCIAL", "nombre"), ("Clientes", "clientes", "entero"),
                   ("Clientes Sobre El Umbral", "sobre_umbral", "entero"), *TRANSPORTES, *COSTO],
-        nota=f"Costo logístico = {DETALLE_COSTO.lower()}. Los porcentajes se calculan sobre la venta de los viajes "
-             "que tienen gasto en la VI11; la venta de los viajes sin gasto no entra al cálculo.")
+        nota=f"Costo logístico = {DETALLE_COSTO.lower()}. Venta = facturado menos las notas crédito del cliente en "
+             "el mes. Los porcentajes se calculan sobre la venta de los viajes que tienen gasto en la VI11; los "
+             "viajes sin gasto se registran por otro lado y no entran al cálculo.")
 
 with ui.tarjeta("Clientes"):
     ui.tabla(
@@ -162,10 +158,11 @@ if v["cliente_unico"]:
         ui.tabla(
             v["transportes"], "transportes_del_cliente", umbral=umbral, altura=420,
             columnas=[("Fecha Transporte", "FECHA_TRANSPORTE", "fecha"), ("Transporte", "ID_TRANSPORTE", "texto"),
-                      ("Con Gasto", "LIQUIDADO", "si_no"), *VOLUMEN, ("Venta", "VENTA", "moneda"), *GASTO,
+                      ("Con Gasto", "LIQUIDADO", "si_no"), *VOLUMEN, *VENTA, *GASTO,
                       ("Costo Logístico", "COSTO", "total"), ("% Costo Logístico", "pct_costo", "pastilla")],
-            nota="Flete, descargue y standby son la parte del gasto del transporte que le toca al cliente, "
-                 "repartida según las pacas equivalentes que viajaron para él.")
+            nota="Cada gasto es la parte del transporte que le toca al cliente, repartida según las pacas "
+                 "equivalentes que viajaron para él. Las notas crédito del mes se reparten entre sus transportes "
+                 "en proporción a lo facturado en cada uno.")
 else:
     sobre = clientes[clientes["estado"] == datos.SOBRE].nlargest(TOP_CLIENTES, "COSTO")
     with ui.tarjeta(f"Clientes sobre el umbral de {ui.umbral_texto(umbral)} con mayor costo logístico (millones de pesos)"):

@@ -1,9 +1,13 @@
 # Costo Logístico por Cliente
 
 Tablero Streamlit (nativo, sin iframes) conectado a Snowflake. Responde cuánto nos cuesta entregarle a cada cliente:
-reparte el gasto de cada orden de transporte (flete, descargue y standby de la VI11) entre los clientes que viajaron en
-ella y lo expresa como porcentaje sobre la venta, para decidir qué clientes conviene atender directo y cuáles por
-distribuidor.
+reparte el gasto de cada orden de transporte (flete, descargue, standby, adicionales y otros de la VI11) entre los
+clientes que viajaron en ella y lo expresa como porcentaje sobre la venta, para decidir qué clientes conviene atender
+directo y cuáles por distribuidor.
+
+Definiciones confirmadas por Logística (7 de diciembre de 2026): la venta es lo facturado menos las notas crédito, al
+costo logístico entra todo el gasto del transporte, los viajes sin gasto se registran por otro lado y no se tienen en
+cuenta, y la meta es 5 % sobre la venta.
 
 ## Contenido
 - **Resumen del periodo:** venta, costo logístico, % de costo logístico, clientes sobre el umbral y transportes.
@@ -19,8 +23,9 @@ Formulario que se aplica solo con **Aplicar filtros**; vacío = todos. Todos los
 - Año | Mes (del documento de transporte), Unidad Comercial, Cliente, Población.
 - **Estado frente al umbral:** Sobre el umbral, Dentro del umbral o Sin gasto. Se decide por cliente con los demás
   filtros ya aplicados.
-- **Costo logístico:** flete + descargue + standby (por defecto) o sumando también adicionales y otros.
-- **Umbral (% sobre la venta):** 8 % por defecto.
+
+El costo logístico (todo el gasto) y el umbral (5 %, la meta de Logística) no son filtros: están fijos y la página lo
+recuerda en una nota bajo los filtros. El umbral se cambia en `UMBRAL_DEFECTO` (`app/datos.py`).
 
 ## Descargas
 - **Gráficas:** botón de cámara arriba a la derecha de cada gráfica: descarga JPG (fondo blanco).
@@ -40,12 +45,16 @@ validadas contra SAP); `app/datos.py` solo filtra y suma.
   entregas de otras clases de pedido (traslados, exportaciones), para no cargarles a los clientes la parte del camión
   que no es de ellos.
 - **Venta:** valor facturado vigente de la entrega (factura nacional menos anulaciones; si se refacturó, la factura
-  nueva). No descuenta las notas crédito nacionales: Snowflake no las ata a la entrega.
+  nueva) menos las notas crédito.
+- **Notas crédito:** las nacionales (clase ZAN1). Snowflake no las ata a la entrega ni a la factura, así que se cruzan
+  por cliente y mes (mes de la nota contra mes del transporte) y bajan en la misma proporción la venta de todas las
+  entregas del cliente en ese mes. Si superan la venta del mes, la venta queda en cero; si el cliente no tiene venta
+  ese mes, la nota no se aplica. Las tablas muestran Venta Facturada, Notas Crédito y Venta.
 - **Clases de pedido:** ZN01, ZN11, ZN15, ZN04 y ZDGN (las de la selección de la ZSD010).
-- **Costo logístico** = flete + descargue + standby. **Porcentaje** = costo / venta de los viajes que tienen gasto.
-  Un viaje "sin gasto" no tiene documento en la VI11 (pendiente de liquidar o pagado por otra vía): su venta no entra
-  al denominador y se cuenta aparte.
-- **Sobre el umbral:** el porcentaje del cliente supera el umbral elegido.
+- **Costo logístico** = flete + descargue + standby + adicionales + otros. **Porcentaje** = costo / venta de los
+  viajes que tienen gasto. Un viaje "sin gasto" no tiene documento en la VI11: su costo se registra por otro lado, así
+  que ni su venta ni su costo entran al porcentaje, y se cuenta aparte.
+- **Sobre el umbral:** el porcentaje del cliente supera el 5 %.
 
 ## Validación contra SAP (junio a noviembre de 2026)
 Contra los exports de la ZSD010 (por mes) y de la VI11 (liquidaciones hasta el 7 de diciembre de 2026):
@@ -53,8 +62,11 @@ Contra los exports de la ZSD010 (por mes) y de la VI11 (liquidaciones hasta el 7
 - Gasto por transporte: igual a la VI11 al peso en 3.856 de 3.898 transportes con gasto.
 - Reparto: con la regla anterior (cantidad en unidad de venta) daba igual al cruce manual en 41.285 de 41.293
   entregas. Al pasar a pacas equivalentes el gasto total no cambia y se mueven $27,6 M entre clientes (0,3 %).
-- Venta: igual al "Valor Neto" de la ZSD010 en 18.085 de 18.095 entregas sin particularidades. La ZSD010 no muestra el
-  valor facturado vigente en entregas con nota crédito, con partición de lote o anuladas y refacturadas.
+- Venta facturada: igual al "Valor Neto" de la ZSD010 en 18.085 de 18.095 entregas sin particularidades. La ZSD010 no
+  muestra el valor facturado vigente en entregas con nota crédito, con partición de lote o anuladas y refacturadas.
+- Notas crédito: de los $9.150 M de notas ZAN1 de junio a noviembre se restan $8.809 M (96 %). Los $341 M restantes
+  son de clientes sin venta en el mes de la nota, o el exceso de la nota sobre la venta del mes. Este cruce no tiene
+  contraparte en SAP contra la cual validarlo entrega por entrega.
 
 ## Fuentes (Snowflake)
 | Fuente | Uso |
@@ -63,7 +75,7 @@ Contra los exports de la ZSD010 (por mes) y de la VI11 (liquidaciones hasta el 7
 | `DB_EXCELENCIAYEFECTIVIDADORGANIZACIONAL.PUBLIC.EEO_DocumentoEntrega` | cantidades y pedido de la entrega |
 | `DB_EXCELENCIAYEFECTIVIDADORGANIZACIONAL.PUBLIC.EEO_Pedido` / `EEO_PedidoIntercompany` | clase de pedido y cliente |
 | `DB_EXCELENCIAYEFECTIVIDADORGANIZACIONAL.PUBLIC.EEO_MAESTRO_ORDEN_TRANSPORTE_LETRA` | gasto por transporte (VI11) |
-| `DB_GENERACIONVALOR.PUBLIC.GEV_VENTADIARIALOTE` / `GEV_VentaDiaria` | venta por entrega |
+| `DB_GENERACIONVALOR.PUBLIC.GEV_VENTADIARIALOTE` / `GEV_VentaDiaria` | venta por entrega y notas crédito (ZAN1) |
 | `DB_DESARROLLOMARCASYMERCADOS.PUBLIC.DMM_Cliente` | nombre, unidad comercial y población |
 | `DB_DESARROLLOMARCASYMERCADOS.PUBLIC.DMM_MarcaProducto` | unidades por paca de cada material (respaldo del reparto) |
 

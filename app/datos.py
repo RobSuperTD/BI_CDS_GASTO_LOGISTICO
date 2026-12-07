@@ -8,11 +8,12 @@ ese detalle los filtros, los conteos y el histórico de un cliente se calculan a
 
   - El gasto de cada transporte se reparte entre sus entregas según las pacas equivalentes
     (todo llevado a pacas: una bolsa pesa su fracción de paca).
-  - Costo logístico = flete + descargue + standby; adicionales y otros entran solo si se pide.
+  - Venta = lo facturado menos las notas crédito del cliente en el mes.
+  - Costo logístico = flete + descargue + standby + adicionales + otros.
   - Porcentaje = costo / venta de los viajes que tienen gasto. Un viaje sin gasto no tiene
-    documento en la VI11: su venta no entra al denominador, para no bajar el porcentaje con
-    viajes de los que todavía no se sabe cuánto costaron.
-  - Un cliente está "sobre el umbral" si su porcentaje supera el umbral elegido.
+    documento en la VI11 (su costo se registra por otro lado): ni su venta ni su costo entran.
+  - Un cliente está "sobre el umbral" si su porcentaje supera la meta de Logística (5 %). El
+    costo y el umbral son fijos: no se eligen en pantalla.
 """
 
 from __future__ import annotations
@@ -30,9 +31,8 @@ from dotenv import dotenv_values
 MESES = {1: "Enero", 2: "Febrero", 3: "Marzo", 4: "Abril", 5: "Mayo", 6: "Junio", 7: "Julio", 8: "Agosto",
          9: "Septiembre", 10: "Octubre", 11: "Noviembre", 12: "Diciembre"}
 COMPONENTES = {"FLETE": "Flete", "DESCARGUE": "Descargue", "STANDBY": "Standby",
-               "ADICIONALES": "Adicionales", "OTROS": "Otros"}  # campo -> nombre, en el orden en que se muestran
-COMPONENTES_BASE = ["FLETE", "DESCARGUE", "STANDBY"]
-UMBRAL_DEFECTO = 8.0  # % sobre la venta a partir del cual se revisa si conviene atender directo
+               "ADICIONALES": "Adicionales", "OTROS": "Otros"}  # campo -> nombre; todos entran al costo logístico
+UMBRAL_DEFECTO = 5.0  # meta de Logística: % sobre la venta a partir del cual se revisa si conviene atender directo
 SOBRE, DENTRO, SIN_GASTO = "Sobre el umbral", "Dentro del umbral", "Sin gasto"
 ESTADOS = [SOBRE, DENTRO, SIN_GASTO]
 
@@ -66,7 +66,8 @@ SELECT R.FECHA_TRANSPORTE,
        SUM(R.PACAS)::FLOAT                                      AS PACAS,
        SUM(R.BOLSAS)::FLOAT                                     AS BOLSAS,
        SUM(R.PACAS_EQUIVALENTES)::FLOAT                         AS PACAS_EQUIVALENTES,
-       SUM(R.VENTA)::FLOAT                                     AS VENTA,
+       SUM(R.VENTA)::FLOAT                                      AS VENTA_FACTURADA,
+       SUM(R.VENTA * COALESCE(A.FRACCION, 0))::FLOAT            AS NOTAS_CREDITO,
        BOOLOR_AGG(R.LIQUIDADO)                                  AS LIQUIDADO,
        COALESCE(SUM(R.FLETE * R.PARTICIPACION), 0)::FLOAT       AS FLETE,
        COALESCE(SUM(R.DESCARGUE * R.PARTICIPACION), 0)::FLOAT   AS DESCARGUE,
@@ -77,6 +78,7 @@ SELECT R.FECHA_TRANSPORTE,
 FROM REPARTO R
 LEFT JOIN PEDIDO_UNICO P ON P.ID_PEDIDO = R.ID_PEDIDO
 LEFT JOIN CLIENTE CL ON CL.ID_CLIENTE = P.ID_CLIENTE
+LEFT JOIN AJUSTE_NOTA A ON A.MES = DATE_TRUNC('MONTH', R.FECHA_TRANSPORTE) AND A.ID_CLIENTE = P.ID_CLIENTE
 WHERE P.CLASE_PEDIDO IN ('ZN01', 'ZN11', 'ZN15', 'ZN04', 'ZDGN')
    -- Entregas con venta cuyo pedido no está en la tabla de pedidos. No deberían existir: la
    -- tabla se recarga por tramos y a ratos le faltan pedidos. No entran a los cálculos (no se
@@ -119,15 +121,17 @@ def periodo(anio: int, mes: int) -> str:
 
 
 def preparar(crudo: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Tipos, año y mes del transporte, etiqueta del cliente y venta de los viajes con gasto.
+    """Tipos, año y mes del transporte, etiqueta del cliente, venta (facturado menos notas crédito)
+    y venta de los viajes con gasto.
 
     Devuelve (tabla, sin_pedido). `sin_pedido` resume por mes las entregas con venta cuyo pedido
     no está en la tabla de pedidos de Snowflake: no entran a la tabla y sirven solo para avisar
     que el periodo está incompleto.
     """
     t = crudo.copy()
-    for col in ["ENTREGAS", "PACAS", "BOLSAS", "PACAS_EQUIVALENTES", "VENTA", *COMPONENTES]:
+    for col in ["ENTREGAS", "PACAS", "BOLSAS", "PACAS_EQUIVALENTES", "VENTA_FACTURADA", "NOTAS_CREDITO", *COMPONENTES]:
         t[col] = pd.to_numeric(t[col], errors="coerce").fillna(0.0).astype(float)
+    t["VENTA"] = t["VENTA_FACTURADA"] + t["NOTAS_CREDITO"]  # las notas crédito vienen en negativo
     t["FECHA_TRANSPORTE"] = pd.to_datetime(t["FECHA_TRANSPORTE"])
     t["Anio"] = t["FECHA_TRANSPORTE"].dt.year.astype(int)
     t["Mes"] = t["FECHA_TRANSPORTE"].dt.month.astype(int)
@@ -152,7 +156,9 @@ def cargar_datos() -> dict:
 
 
 # ============================================================================ filtros y agregados
-_SUMAS = ["ENTREGAS", "PACAS", "BOLSAS", "PACAS_EQUIVALENTES", "VENTA", "VENTA_CON_GASTO", *COMPONENTES]
+_SUMAS = ["ENTREGAS", "PACAS", "BOLSAS", "PACAS_EQUIVALENTES", "VENTA_FACTURADA", "NOTAS_CREDITO", "VENTA",
+          "VENTA_CON_GASTO", *COMPONENTES]
+_PORCENTAJES = [*COMPONENTES, "COSTO"]  # cada uno sobre la venta de los viajes con gasto: pct_flete ... pct_costo
 _FILTROS = {"anios": "Anio", "meses": "Mes", "unidades": "UNIDAD_COMERCIAL", "clientes": "CLIENTE",
             "poblaciones": "POBLACION"}
 
@@ -161,19 +167,19 @@ def opciones(tabla: pd.DataFrame, columna: str) -> list:
     return sorted(v for v in tabla[columna].dropna().unique().tolist() if v != "")
 
 
-def resumir(df: pd.DataFrame, por: list[str], comp: list[str]) -> pd.DataFrame:
-    """Suma por `por`, con transportes distintos, costo (suma de `comp`) y porcentajes sobre la venta con gasto."""
+def resumir(df: pd.DataFrame, por: list[str]) -> pd.DataFrame:
+    """Suma por `por`, con transportes distintos, costo (todos los gastos) y porcentajes sobre la venta con gasto."""
     columnas = [*por, "transportes", "transportes_sin_gasto", *_SUMAS, "COSTO",
-                "pct_flete", "pct_descargue", "pct_standby", "pct_costo", "pct_venta_con_gasto"]
+                *(f"pct_{c.lower()}" for c in _PORCENTAJES), "pct_venta_con_gasto"]
     if df.empty:
         return pd.DataFrame(columns=columnas)
     r = df.groupby(por, sort=False, dropna=False)[_SUMAS].sum()
     r["transportes"] = df.groupby(por, sort=False, dropna=False)["ID_TRANSPORTE"].nunique()
     sin_gasto = df[~df["LIQUIDADO"]].groupby(por, sort=False, dropna=False)["ID_TRANSPORTE"].nunique()
     r["transportes_sin_gasto"] = sin_gasto.reindex(r.index).fillna(0).astype(int)
-    r["COSTO"] = r[comp].sum(axis=1)
+    r["COSTO"] = r[list(COMPONENTES)].sum(axis=1)
     base = r["VENTA_CON_GASTO"].where(r["VENTA_CON_GASTO"] > 0)  # sin venta con gasto no hay porcentaje
-    for campo in ("FLETE", "DESCARGUE", "STANDBY", "COSTO"):
+    for campo in _PORCENTAJES:
         r[f"pct_{campo.lower()}"] = r[campo] / base
     r["pct_venta_con_gasto"] = r["VENTA_CON_GASTO"] / r["VENTA"].where(r["VENTA"] > 0)
     return r.reset_index()[columnas]
@@ -185,16 +191,14 @@ def vista(tabla: pd.DataFrame, f: dict) -> dict:
     El filtro de estado frente al umbral se resuelve por cliente, con los demás filtros ya
     aplicados, y después aplica a todo, igual que el resto de filtros.
     """
-    comp = list(COMPONENTES) if f["incluir_adicionales"] else COMPONENTES_BASE
-    umbral = f["umbral"]
     df = tabla
     for clave, columna in _FILTROS.items():
         if f[clave]:
             df = df[df[columna].isin(f[clave])]
 
     # Un renglón por cliente: mayor porcentaje primero; los clientes sin gasto, al final por venta.
-    clientes = resumir(df, ["CLIENTE", "UNIDAD_COMERCIAL", "POBLACION"], comp)
-    clientes["estado"] = np.select([clientes["pct_costo"].isna(), clientes["pct_costo"] * 100 > umbral],
+    clientes = resumir(df, ["CLIENTE", "UNIDAD_COMERCIAL", "POBLACION"])
+    clientes["estado"] = np.select([clientes["pct_costo"].isna(), clientes["pct_costo"] * 100 > UMBRAL_DEFECTO],
                                    [SIN_GASTO, SOBRE], DENTRO)
     clientes = clientes.sort_values(["pct_costo", "VENTA"], ascending=False, na_position="last")
     if f["estados"]:
@@ -206,17 +210,17 @@ def vista(tabla: pd.DataFrame, f: dict) -> dict:
 
     conteo = clientes.groupby("UNIDAD_COMERCIAL").agg(
         clientes=("CLIENTE", "size"), sobre_umbral=("estado", lambda s: int((s == SOBRE).sum())))
-    unidades = resumir(df, ["UNIDAD_COMERCIAL"], comp).join(conteo, on="UNIDAD_COMERCIAL")
-    meses = resumir(df, ["Anio", "Mes"], comp).sort_values(["Anio", "Mes"]).reset_index(drop=True)
+    unidades = resumir(df, ["UNIDAD_COMERCIAL"]).join(conteo, on="UNIDAD_COMERCIAL")
+    meses = resumir(df, ["Anio", "Mes"]).sort_values(["Anio", "Mes"]).reset_index(drop=True)
     meses["Periodo"] = [periodo(a, m) for a, m in zip(meses["Anio"], meses["Mes"])]
-    total = resumir(df.assign(_todo=0), ["_todo"], comp).iloc[0].to_dict()
+    total = resumir(df.assign(_todo=0), ["_todo"]).iloc[0].to_dict()
     total.update(clientes=len(clientes), sobre_umbral=int((clientes["estado"] == SOBRE).sum()),
                  con_gasto=int((clientes["estado"] != SIN_GASTO).sum()))
     return {
-        "hay_datos": True, "componentes": comp, "umbral": umbral, "total": total, "clientes": clientes,
+        "hay_datos": True, "total": total, "clientes": clientes,
         "unidades": unidades.sort_values("VENTA", ascending=False).reset_index(drop=True), "meses": meses,
         # Detalle por transporte (se muestra cuando queda un solo cliente): del más reciente al más antiguo.
-        "transportes": resumir(df, ["FECHA_TRANSPORTE", "ID_TRANSPORTE", "LIQUIDADO"], comp)
+        "transportes": resumir(df, ["FECHA_TRANSPORTE", "ID_TRANSPORTE", "LIQUIDADO"])
                        .sort_values(["FECHA_TRANSPORTE", "ID_TRANSPORTE"], ascending=False).reset_index(drop=True),
         "cliente_unico": clientes["CLIENTE"].iloc[0] if len(clientes) == 1 else None,
     }

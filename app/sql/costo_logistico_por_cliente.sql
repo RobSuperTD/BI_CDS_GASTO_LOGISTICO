@@ -9,6 +9,10 @@
    El gasto NO se filtra por fecha: cada transporte trae su liquidación aunque se haya
    hecho meses después. Los viajes sin gasto se cuentan aparte y no entran al porcentaje.
 
+   Definiciones confirmadas por Logística (7 de diciembre de 2026): la venta es lo
+   facturado menos las notas crédito; al costo logístico entra todo el gasto del
+   transporte; los viajes sin gasto se registran por otro lado y se ignoran; la meta es 5 %.
+
    Reglas:
      - Gasto por transporte: EEO_MAESTRO_ORDEN_TRANSPORTE_LETRA, una vez por gasto y posición.
          ZT05 flete | ZDES descargue | ZSTB standby | ZSAD adicionales | cualquier otro tipo -> otros
@@ -25,16 +29,22 @@
             (pasa sobre todo en el mes más reciente), o la entrega no tiene venta por lote:
             precio de cada material en la factura (GEV_VentaDiaria) por la cantidad
             entregada. Se toma la factura más reciente del pedido que traiga el material.
-       NO descuenta las notas crédito nacionales (ZAN1): Snowflake no las ata a la entrega.
+     - Notas crédito nacionales (ZAN1 de GEV_VentaDiaria): se restan de la venta. Como
+       Snowflake no las ata a la entrega ni a la factura, se cruzan por cliente y mes (mes de
+       la nota contra mes del transporte) y bajan en la misma proporción la venta de todas
+       las entregas del cliente en ese mes. Si superan la venta del mes, la venta queda en
+       cero; si el cliente no tiene venta ese mes, la nota no se aplica. Las notas débito
+       (ZFND) no se suman.
      - Cada entrega se cuenta una vez, con el pedido de su documento de entrega. El
        documento de transporte trae algunas entregas repetidas con un pedido ajeno, y una
        fila por cada factura del pedido: su columna de factura no identifica la factura
        de la entrega.
      - Clases de pedido: las mismas de la selección de la ZSD010.
-     - Porcentaje de costo logístico = (flete + descargue + standby) / venta de los
-       viajes que tienen gasto. Adicionales y otros van en columnas propias, fuera del porcentaje.
-     - Un viaje "sin gasto" no tiene documento de gastos en la VI11. Puede estar pendiente
-       de liquidar o pagarse por otra vía: no se sabe cuál, por eso no entra al porcentaje.
+     - Costo logístico = flete + descargue + standby + adicionales + otros.
+       Porcentaje de costo logístico = costo logístico / venta (ya sin notas crédito) de
+       los viajes que tienen gasto.
+     - Un viaje "sin gasto" no tiene documento de gastos en la VI11: su costo se registra
+       por otro lado, así que ni su venta ni su costo entran al porcentaje.
 
    Validado con junio a noviembre de 2026 contra los exports de SAP (ZSD010 por mes y
    VI11 con liquidaciones hasta el 7 de diciembre de 2026):
@@ -54,6 +64,9 @@
          · posiciones con partición de lote o material repetido en el pedido: muestra el
            valor en cero o repetido;
          · entregas anuladas y vueltas a facturar: muestra la factura anulada.
+     - Notas crédito: de los $9.150 M de notas ZAN1 del periodo se restan $8.809 M (96 %);
+       el resto es de clientes sin venta en el mes de la nota o excede la venta del mes.
+       Este cruce no tiene contraparte en SAP para validarlo entrega por entrega.
    Noviembre de 2026: gasto todavía incompleto (liquidaciones en curso). */
 WITH PARAMETRO AS (
     SELECT TO_DATE('2026-06-01') AS FECHA_DESDE, TO_DATE('2026-06-30') AS FECHA_HASTA
@@ -262,6 +275,34 @@ CLIENTE AS (
     FROM DB_DESARROLLOMARCASYMERCADOS.PUBLIC."DMM_Cliente" C
     QUALIFY ROW_NUMBER() OVER (PARTITION BY C."CLI_IdDestinatarioMercancia" ORDER BY C."CLI_ResponsablePago") = 1
 ),
+-- Notas crédito nacionales (ZAN1) del periodo, por mes de la nota y cliente. Snowflake no las
+-- ata a la entrega ni a la factura: se restan de la venta del cliente en ese mes.
+NOTA_CREDITO AS (
+    SELECT DATE_TRUNC('MONTH', TO_DATE(D."VEN_FechaFactura")) AS MES,
+           LTRIM(TO_VARCHAR(D."VEN_IdResponsablePago"), '0') AS ID_CLIENTE,
+           LEAST(SUM(D."VEN_VentaMonedaLocal"), 0) AS VALOR
+    FROM DB_GENERACIONVALOR.PUBLIC."GEV_VentaDiaria" D, PARAMETRO
+    WHERE D."VEN_IdClaseFactura" = 'ZAN1'
+      AND TO_DATE(D."VEN_FechaFactura") BETWEEN FECHA_DESDE AND FECHA_HASTA
+    GROUP BY 1, 2
+),
+-- Venta facturada de cada cliente en cada mes (mes del transporte).
+VENTA_CLIENTE_MES AS (
+    SELECT DATE_TRUNC('MONTH', R.FECHA_TRANSPORTE) AS MES, P.ID_CLIENTE, SUM(R.VENTA) AS VENTA
+    FROM REPARTO R
+    JOIN PEDIDO_UNICO P ON P.ID_PEDIDO = R.ID_PEDIDO
+    WHERE P.CLASE_PEDIDO IN ('ZN01', 'ZN11', 'ZN15', 'ZN04', 'ZDGN')
+    GROUP BY 1, 2
+),
+-- Fracción (entre -1 y 0) que las notas crédito le restan a la venta del cliente en el mes;
+-- se aplica por igual a todas sus entregas de ese mes. Si las notas superan la venta, la
+-- venta queda en cero. Si el cliente no tiene venta ese mes, la nota no se aplica.
+AJUSTE_NOTA AS (
+    SELECT V.MES, V.ID_CLIENTE, DIV0(GREATEST(N.VALOR, -V.VENTA), V.VENTA) AS FRACCION
+    FROM VENTA_CLIENTE_MES V
+    JOIN NOTA_CREDITO N ON N.MES = V.MES AND N.ID_CLIENTE = LTRIM(TO_VARCHAR(V.ID_CLIENTE), '0')
+    WHERE V.VENTA > 0
+),
 POR_CLIENTE AS (
     SELECT DATE_TRUNC('MONTH', R.FECHA_TRANSPORTE)          AS MES,
            P.ID_CLIENTE,
@@ -274,15 +315,18 @@ POR_CLIENTE AS (
            SUM(R.BOLSAS)                                    AS BOLSAS,
            SUM(R.OTRAS_UNIDADES)                            AS OTRAS_UNIDADES,
            SUM(R.PACAS_EQUIVALENTES)                        AS PACAS_EQUIVALENTES,
-           SUM(R.VENTA)                                     AS VENTA,
-           SUM(IFF(R.LIQUIDADO, R.VENTA, 0))                AS VENTA_LIQUIDADA,
-           SUM(R.FLETE * R.PARTICIPACION)                   AS FLETE,
-           SUM(R.DESCARGUE * R.PARTICIPACION)               AS DESCARGUE,
-           SUM(R.STANDBY * R.PARTICIPACION)                 AS STANDBY,
-           SUM(R.ADICIONALES * R.PARTICIPACION)             AS ADICIONALES,
-           SUM(R.OTROS * R.PARTICIPACION)                   AS OTROS
+           SUM(R.VENTA)                                     AS VENTA_FACTURADA,
+           SUM(R.VENTA * COALESCE(A.FRACCION, 0))           AS NOTAS_CREDITO,
+           SUM(R.VENTA * (1 + COALESCE(A.FRACCION, 0)))     AS VENTA,
+           SUM(IFF(R.LIQUIDADO, R.VENTA * (1 + COALESCE(A.FRACCION, 0)), 0)) AS VENTA_LIQUIDADA,
+           COALESCE(SUM(R.FLETE * R.PARTICIPACION), 0)      AS FLETE,
+           COALESCE(SUM(R.DESCARGUE * R.PARTICIPACION), 0)  AS DESCARGUE,
+           COALESCE(SUM(R.STANDBY * R.PARTICIPACION), 0)    AS STANDBY,
+           COALESCE(SUM(R.ADICIONALES * R.PARTICIPACION), 0) AS ADICIONALES,
+           COALESCE(SUM(R.OTROS * R.PARTICIPACION), 0)      AS OTROS
     FROM REPARTO R
     JOIN PEDIDO_UNICO P ON P.ID_PEDIDO = R.ID_PEDIDO
+    LEFT JOIN AJUSTE_NOTA A ON A.MES = DATE_TRUNC('MONTH', R.FECHA_TRANSPORTE) AND A.ID_CLIENTE = P.ID_CLIENTE
     WHERE P.CLASE_PEDIDO IN ('ZN01', 'ZN11', 'ZN15', 'ZN04', 'ZDGN')
     GROUP BY 1, 2
 )
@@ -301,17 +345,22 @@ SELECT
     PC.BOLSAS                                                     AS "Bolsas",
     PC.OTRAS_UNIDADES                                             AS "Otras unidades",
     ROUND(PC.PACAS_EQUIVALENTES, 3)                               AS "Pacas equivalentes",
-    ROUND(PC.VENTA)                                              AS "Venta",
+    ROUND(PC.VENTA_FACTURADA)                                     AS "Venta facturada",
+    ROUND(PC.NOTAS_CREDITO)                                       AS "Notas crédito",
+    ROUND(PC.VENTA)                                               AS "Venta",
     ROUND(PC.VENTA_LIQUIDADA)                                     AS "Venta de viajes con gasto",
-    ROUND(COALESCE(PC.FLETE, 0))                                  AS "Flete",
-    ROUND(COALESCE(PC.DESCARGUE, 0))                              AS "Descargue",
-    ROUND(COALESCE(PC.STANDBY, 0))                                AS "Standby",
-    ROUND(COALESCE(PC.ADICIONALES, 0))                            AS "Adicionales",
-    ROUND(COALESCE(PC.OTROS, 0))                                  AS "Otros",
-    ROUND(DIV0(COALESCE(PC.FLETE, 0), PC.VENTA_LIQUIDADA) * 100, 2)     AS "% flete",
-    ROUND(DIV0(COALESCE(PC.DESCARGUE, 0), PC.VENTA_LIQUIDADA) * 100, 2) AS "% descargue",
-    ROUND(DIV0(COALESCE(PC.STANDBY, 0), PC.VENTA_LIQUIDADA) * 100, 2)   AS "% standby",
-    ROUND(DIV0(COALESCE(PC.FLETE, 0) + COALESCE(PC.DESCARGUE, 0) + COALESCE(PC.STANDBY, 0), PC.VENTA_LIQUIDADA) * 100, 2) AS "% costo logístico"
+    ROUND(PC.FLETE)                                               AS "Flete",
+    ROUND(PC.DESCARGUE)                                           AS "Descargue",
+    ROUND(PC.STANDBY)                                             AS "Standby",
+    ROUND(PC.ADICIONALES)                                         AS "Adicionales",
+    ROUND(PC.OTROS)                                               AS "Otros",
+    ROUND(PC.FLETE + PC.DESCARGUE + PC.STANDBY + PC.ADICIONALES + PC.OTROS) AS "Costo logístico",
+    ROUND(DIV0(PC.FLETE, PC.VENTA_LIQUIDADA) * 100, 2)            AS "% flete",
+    ROUND(DIV0(PC.DESCARGUE, PC.VENTA_LIQUIDADA) * 100, 2)        AS "% descargue",
+    ROUND(DIV0(PC.STANDBY, PC.VENTA_LIQUIDADA) * 100, 2)          AS "% standby",
+    ROUND(DIV0(PC.ADICIONALES, PC.VENTA_LIQUIDADA) * 100, 2)      AS "% adicionales",
+    ROUND(DIV0(PC.OTROS, PC.VENTA_LIQUIDADA) * 100, 2)            AS "% otros",
+    ROUND(DIV0(PC.FLETE + PC.DESCARGUE + PC.STANDBY + PC.ADICIONALES + PC.OTROS, PC.VENTA_LIQUIDADA) * 100, 2) AS "% costo logístico"
 FROM POR_CLIENTE PC
 LEFT JOIN CLIENTE CL ON CL.ID_CLIENTE = PC.ID_CLIENTE
 ORDER BY 1, 2, PC.VENTA DESC
