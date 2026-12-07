@@ -12,8 +12,9 @@
    Reglas:
      - Gasto por transporte: EEO_MAESTRO_ORDEN_TRANSPORTE_LETRA, una vez por gasto y posición.
          ZT05 flete | ZDES descargue | ZSTB standby | ZSAD adicionales | cualquier otro tipo -> otros
-     - Reparto: proporcional a la cantidad entregada de cada entrega sobre el total del
-       transporte, en unidad de venta. Pacas y bolsas se muestran además por separado.
+     - Reparto: proporcional a las pacas equivalentes de cada entrega sobre el total del
+       transporte. Todo se lleva a pacas (una bolsa o una unidad suelta pesan su fracción
+       de paca); pacas y bolsas en unidad de venta se muestran además por separado.
        El total del transporte incluye entregas de otras clases de pedido, para no
        cargarles a los clientes la parte del camión que no es de ellos.
      - Venta: valor facturado vigente de la entrega.
@@ -42,8 +43,11 @@
        muestra cantidad facturada cero).
      - Gasto por transporte: igual a la VI11 al peso en 3.856 de 3.898 transportes con
        gasto. Los 2.482 transportes sin gasto tampoco lo tienen en la VI11.
-     - Reparto del gasto: igual al cruce manual (cantidad de la ZSD010 por gasto de la
-       VI11) en 41.285 de 41.293 entregas.
+     - Reparto del gasto: con la regla anterior (cantidad en unidad de venta) daba igual
+       al cruce manual (cantidad de la ZSD010 por gasto de la VI11) en 41.285 de 41.293
+       entregas. El 7 de diciembre de 2026 se pasó a pacas equivalentes: el gasto total
+       no cambia, ningún transporte queda sin repartir y se mueven $27,6 M entre clientes
+       (0,3 % del costo), sobre todo de clientes que llevan bolsas hacia los que llevan pacas.
      - Venta: igual al "Valor Neto" de la ZSD010 en 18.085 de 18.095 entregas sin
        particularidades. En el resto la ZSD010 no muestra el valor facturado vigente:
          · entregas con nota crédito: muestra la nota (documento 20...) en vez de la factura;
@@ -68,20 +72,36 @@ TRANSPORTE_PERIODO AS (
 PARTIDA_ENTREGA AS (
     SELECT E."MDE_IdEntrega" AS ID_ENTREGA, E."MDE_CantidadEntregaUmp" AS CANTIDAD, E."MDE_UnidadMedidaVenta" AS UNIDAD,
            NULLIF(E."MDE_DocumentoModeloPedidoOC", '') AS ID_PEDIDO,
-           LTRIM(E."MDE_IdMaterial", '0') AS ID_MATERIAL, E."MDE_CantidadEntregaUmb" AS CANTIDAD_BASE
+           LTRIM(E."MDE_IdMaterial", '0') AS ID_MATERIAL, E."MDE_CantidadEntregaUmb" AS CANTIDAD_BASE,
+           COALESCE(E."MDE_CantidadEntregaPaca", 0) AS CANTIDAD_PACA
     FROM DB_EXCELENCIAYEFECTIVIDADORGANIZACIONAL.PUBLIC."EEO_DocumentoEntrega" E
     WHERE E."MDE_IdEntrega" IN (SELECT ID_ENTREGA FROM TRANSPORTE_PERIODO)
     QUALIFY ROW_NUMBER() OVER (PARTITION BY E."MDE_IdEntrega", E."MDE_Posicion" ORDER BY E."MDE_FechaInsercion" DESC) = 1
 ),
--- Cantidad entregada y pedido de cada entrega.
+-- Unidades de medida base que trae una paca de cada material (maestro de materiales).
+MATERIAL_PACA AS (
+    SELECT LTRIM(M."MAP_IdMaterial", '0') AS ID_MATERIAL, MAX(M."MAP_TransformarUMBaPAC") AS UNIDADES_POR_PACA
+    FROM DB_DESARROLLOMARCASYMERCADOS.PUBLIC."DMM_MarcaProducto" M
+    GROUP BY 1
+),
+-- Cantidad entregada y pedido de cada entrega. PACAS_EQUIVALENTES lleva todo a pacas y es
+-- la base del reparto: una bolsa o una unidad suelta pesan su fracción de paca, no una paca.
+-- Sale de la cantidad en pacas del documento de entrega; el 0,7 % de las partidas no la
+-- trae y se completa así: si se vendió en pacas, la cantidad; si no, la cantidad en unidad
+-- base entre las unidades por paca del maestro (cero si el material no está en el maestro).
 CANTIDAD_ENTREGA AS (
-    SELECT ID_ENTREGA,
-           MAX(ID_PEDIDO)                                  AS ID_PEDIDO,
-           SUM(CANTIDAD)                                   AS CANTIDAD,
-           SUM(IFF(UNIDAD = 'PAC', CANTIDAD, 0))           AS PACAS,
-           SUM(IFF(UNIDAD = 'BOL', CANTIDAD, 0))           AS BOLSAS,
-           SUM(IFF(UNIDAD NOT IN ('PAC', 'BOL'), CANTIDAD, 0)) AS OTRAS_UNIDADES
-    FROM PARTIDA_ENTREGA
+    SELECT P.ID_ENTREGA,
+           MAX(P.ID_PEDIDO)                                    AS ID_PEDIDO,
+           SUM(P.CANTIDAD)                                     AS CANTIDAD,
+           SUM(IFF(P.UNIDAD = 'PAC', P.CANTIDAD, 0))           AS PACAS,
+           SUM(IFF(P.UNIDAD = 'BOL', P.CANTIDAD, 0))           AS BOLSAS,
+           SUM(IFF(P.UNIDAD NOT IN ('PAC', 'BOL'), P.CANTIDAD, 0)) AS OTRAS_UNIDADES,
+           SUM(CASE WHEN P.CANTIDAD_PACA <> 0 THEN P.CANTIDAD_PACA
+                    WHEN P.UNIDAD = 'PAC' THEN P.CANTIDAD
+                    ELSE COALESCE(DIV0(P.CANTIDAD_BASE, M.UNIDADES_POR_PACA), 0)
+               END)                                            AS PACAS_EQUIVALENTES
+    FROM PARTIDA_ENTREGA P
+    LEFT JOIN MATERIAL_PACA M ON M.ID_MATERIAL = P.ID_MATERIAL
     GROUP BY 1
 ),
 -- Entregas que viajaron en cada transporte del periodo, una fila por entrega, con el pedido
@@ -215,7 +235,7 @@ GASTO_TRANSPORTE AS (
 REPARTO AS (
     SELECT ET.ID_TRANSPORTE, ET.FECHA_TRANSPORTE, ET.ID_ENTREGA, ET.ID_PEDIDO,
            COALESCE(C.CANTIDAD, 0) AS CANTIDAD, COALESCE(C.PACAS, 0) AS PACAS, COALESCE(C.BOLSAS, 0) AS BOLSAS,
-           COALESCE(C.OTRAS_UNIDADES, 0) AS OTRAS_UNIDADES,
+           COALESCE(C.OTRAS_UNIDADES, 0) AS OTRAS_UNIDADES, COALESCE(C.PACAS_EQUIVALENTES, 0) AS PACAS_EQUIVALENTES,
            CASE -- todo lo amarrado a la entrega se anuló: vale cero, salvo que se haya vuelto
                 -- a facturar en una factura que aún no viene amarrada (respaldo)
                 WHEN V.FACTURAS > 0 AND V.ANULACION <> 0 AND ABS(V.VENTA + V.ANULACION) < 1
@@ -225,7 +245,8 @@ REPARTO AS (
                 -- sin venta por lote, o con alguna factura incompleta: respaldo
                 ELSE COALESCE(VR.VENTA, V.VENTA + V.ANULACION, 0)
            END AS VENTA,
-           DIV0(COALESCE(C.CANTIDAD, 0), SUM(COALESCE(C.CANTIDAD, 0)) OVER (PARTITION BY ET.ID_TRANSPORTE)) AS PARTICIPACION,
+           DIV0(COALESCE(C.PACAS_EQUIVALENTES, 0),
+                SUM(COALESCE(C.PACAS_EQUIVALENTES, 0)) OVER (PARTITION BY ET.ID_TRANSPORTE)) AS PARTICIPACION,
            G.ID_TRANSPORTE IS NOT NULL AS LIQUIDADO,
            G.FLETE, G.DESCARGUE, G.STANDBY, G.ADICIONALES, G.OTROS
     FROM ENTREGA_TRANSPORTE ET
@@ -252,6 +273,7 @@ POR_CLIENTE AS (
            SUM(R.PACAS)                                     AS PACAS,
            SUM(R.BOLSAS)                                    AS BOLSAS,
            SUM(R.OTRAS_UNIDADES)                            AS OTRAS_UNIDADES,
+           SUM(R.PACAS_EQUIVALENTES)                        AS PACAS_EQUIVALENTES,
            SUM(R.VENTA)                                     AS VENTA,
            SUM(IFF(R.LIQUIDADO, R.VENTA, 0))                AS VENTA_LIQUIDADA,
            SUM(R.FLETE * R.PARTICIPACION)                   AS FLETE,
@@ -278,7 +300,8 @@ SELECT
     PC.PACAS                                                      AS "Pacas",
     PC.BOLSAS                                                     AS "Bolsas",
     PC.OTRAS_UNIDADES                                             AS "Otras unidades",
-    ROUND(PC.VENTA)                                               AS "Venta",
+    ROUND(PC.PACAS_EQUIVALENTES, 3)                               AS "Pacas equivalentes",
+    ROUND(PC.VENTA)                                              AS "Venta",
     ROUND(PC.VENTA_LIQUIDADA)                                     AS "Venta de viajes con gasto",
     ROUND(COALESCE(PC.FLETE, 0))                                  AS "Flete",
     ROUND(COALESCE(PC.DESCARGUE, 0))                              AS "Descargue",

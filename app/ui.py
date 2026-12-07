@@ -137,7 +137,7 @@ def leyenda(items: list[tuple[str, str, str]]) -> None:
 
 # ============================================================================ tablas con descarga
 # Formato de Excel por tipo de columna (el separador de miles y de decimales lo pone Excel según su región)
-_EXCEL = {"entero": "#,##0", "moneda": '"$" #,##0', "total": '"$" #,##0', "pct": "0.00%", "pastilla": "0.00%",
+_EXCEL = {"entero": "#,##0", "decimal": "#,##0.0", "moneda": '"$" #,##0', "total": '"$" #,##0', "pct": "0.00%", "pastilla": "0.00%",
           "fecha": "dd/mm/yyyy"}
 
 
@@ -165,11 +165,11 @@ def tabla(df: pd.DataFrame, archivo: str, columnas: list[tuple[str, str, str]], 
           total: dict | None = None, altura: int | None = None, nota: str = "") -> None:
     """Tabla HTML (encabezado azul fijo, scroll) con su botón "Descargar Excel" y una nota al pie.
 
-    archivo: nombre del Excel. columnas: (título, campo, tipo), con tipo "texto" | "nombre" | "entero" | "moneda" | "total" |
+    archivo: nombre del Excel. columnas: (título, campo, tipo), con tipo "texto" | "nombre" | "entero" | "decimal" | "moneda" | "total" |
     "pct" | "pastilla" | "fecha" | "si_no". Si la primera columna es "nombre", queda fija al
     desplazarse a la derecha. `total`: valores de la fila Total General (por campo).
     """
-    pinta = {"texto": texto, "nombre": texto, "entero": numero, "moneda": moneda, "pct": porcentaje, "fecha": fecha,
+    pinta = {"texto": texto, "nombre": texto, "entero": numero, "decimal": lambda v: numero(v, 1), "moneda": moneda, "pct": porcentaje, "fecha": fecha,
              "total": lambda v: f"<b>{moneda(v)}</b>", "pastilla": lambda v: pastilla(v, umbral),
              "si_no": lambda v: "Sí" if v else "No"}
     campos = [campo for _, campo, _ in columnas]

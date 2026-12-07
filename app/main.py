@@ -132,7 +132,8 @@ COSTO = [("Venta", "VENTA", "moneda"), ("Venta De Viajes Con Gasto", "VENTA_CON_
          ("% Venta Con Gasto", "pct_venta_con_gasto", "pct"), *GASTO, ("Costo Logístico", "COSTO", "total"),
          ("% Flete", "pct_flete", "pct"), ("% Descargue", "pct_descargue", "pct"), ("% Standby", "pct_standby", "pct"),
          ("% Costo Logístico", "pct_costo", "pastilla")]
-VOLUMEN = [("Entregas", "ENTREGAS", "entero"), ("Pacas", "PACAS", "entero"), ("Bolsas", "BOLSAS", "entero")]
+VOLUMEN = [("Entregas", "ENTREGAS", "entero"), ("Pacas", "PACAS", "entero"), ("Bolsas", "BOLSAS", "entero"),
+           ("Pacas Equivalentes", "PACAS_EQUIVALENTES", "decimal")]  # todo llevado a pacas: la base del reparto
 
 with ui.tarjeta("Por unidad comercial"):
     ui.tabla(
@@ -147,7 +148,9 @@ with ui.tarjeta("Clientes"):
         clientes, "costo_logistico_clientes", umbral=umbral, altura=520,
         columnas=[("Cliente", "CLIENTE", "nombre"), ("Unidad Comercial", "UNIDAD_COMERCIAL", "texto"),
                   ("Población", "POBLACION", "texto"), *TRANSPORTES, *VOLUMEN, *COSTO],
-        nota="Ordenados de mayor a menor % de costo logístico; al final, los clientes sin viajes con gasto.")
+        nota="Ordenados de mayor a menor % de costo logístico; al final, los clientes sin viajes con gasto. "
+             "Pacas equivalentes: todo lo entregado llevado a pacas (una bolsa cuenta como su fracción de paca); "
+             "es la base con la que se reparte el gasto de cada transporte.")
 
 # Un solo cliente: su histórico mes a mes y sus transportes.
 # Cualquier otro caso: los clientes sobre el umbral que más pesan en pesos.
@@ -162,7 +165,7 @@ if v["cliente_unico"]:
                       ("Con Gasto", "LIQUIDADO", "si_no"), *VOLUMEN, ("Venta", "VENTA", "moneda"), *GASTO,
                       ("Costo Logístico", "COSTO", "total"), ("% Costo Logístico", "pct_costo", "pastilla")],
             nota="Flete, descargue y standby son la parte del gasto del transporte que le toca al cliente, "
-                 "repartida según la cantidad que viajó para él.")
+                 "repartida según las pacas equivalentes que viajaron para él.")
 else:
     sobre = clientes[clientes["estado"] == datos.SOBRE].nlargest(TOP_CLIENTES, "COSTO")
     with ui.tarjeta(f"Clientes sobre el umbral de {ui.umbral_texto(umbral)} con mayor costo logístico (millones de pesos)"):

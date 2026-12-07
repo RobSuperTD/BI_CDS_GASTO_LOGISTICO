@@ -34,7 +34,9 @@ validadas contra SAP); `app/datos.py` solo filtra y suma.
   aunque se haya hecho meses después.
 - **Gasto por transporte:** réplica de la VI11, una vez por gasto y posición. ZT05 flete, ZDES descargue, ZSTB standby,
   ZSAD adicionales; cualquier otro tipo (ruta adicional, cliente adicional, devolución, standby en CEDI, cargue) va a "Otros".
-- **Reparto:** proporcional a la cantidad entregada de cada entrega sobre el total del transporte. El total incluye las
+- **Reparto:** proporcional a las pacas equivalentes de cada entrega sobre el total del transporte. Todo se lleva a
+  pacas con la cantidad en pacas del documento de entrega (una bolsa pesa su fracción de paca, unas 18 bolsas por
+  paca); el 0,7 % de las partidas que no la trae se completa con el maestro de materiales. El total incluye las
   entregas de otras clases de pedido (traslados, exportaciones), para no cargarles a los clientes la parte del camión
   que no es de ellos.
 - **Venta:** valor facturado vigente de la entrega (factura nacional menos anulaciones; si se refacturó, la factura
@@ -49,7 +51,8 @@ validadas contra SAP); `app/datos.py` solo filtra y suma.
 Contra los exports de la ZSD010 (por mes) y de la VI11 (liquidaciones hasta el 7 de diciembre de 2026):
 - Pedido, cliente, transporte y mes: iguales en las 45.833 entregas comunes.
 - Gasto por transporte: igual a la VI11 al peso en 3.856 de 3.898 transportes con gasto.
-- Reparto: igual al cruce manual en 41.285 de 41.293 entregas.
+- Reparto: con la regla anterior (cantidad en unidad de venta) daba igual al cruce manual en 41.285 de 41.293
+  entregas. Al pasar a pacas equivalentes el gasto total no cambia y se mueven $27,6 M entre clientes (0,3 %).
 - Venta: igual al "Valor Neto" de la ZSD010 en 18.085 de 18.095 entregas sin particularidades. La ZSD010 no muestra el
   valor facturado vigente en entregas con nota crédito, con partición de lote o anuladas y refacturadas.
 
@@ -62,6 +65,7 @@ Contra los exports de la ZSD010 (por mes) y de la VI11 (liquidaciones hasta el 7
 | `DB_EXCELENCIAYEFECTIVIDADORGANIZACIONAL.PUBLIC.EEO_MAESTRO_ORDEN_TRANSPORTE_LETRA` | gasto por transporte (VI11) |
 | `DB_GENERACIONVALOR.PUBLIC.GEV_VENTADIARIALOTE` / `GEV_VentaDiaria` | venta por entrega |
 | `DB_DESARROLLOMARCASYMERCADOS.PUBLIC.DMM_Cliente` | nombre, unidad comercial y población |
+| `DB_DESARROLLOMARCASYMERCADOS.PUBLIC.DMM_MarcaProducto` | unidades por paca de cada material (respaldo del reparto) |
 
 Solo se traen transportes desde `FECHA_MINIMA` (`app/datos.py`), una fila por transporte y cliente; el caché dura 1 hora.
 
@@ -75,9 +79,10 @@ cd "<ruta>\BI_CDS_GASTO_LOGÍSTICO"
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-streamlit run app\main.py
+python -m streamlit run app\main.py
 ```
-Abre `http://localhost:8501/BI/CostoLogistico`. Las credenciales se leen del `.env` en la ruta fija de `app/datos.py`
+Se arranca con `python -m streamlit` y no con `streamlit` a secas: en los equipos de la organización el Control de
+aplicaciones de Windows bloquea `streamlit.exe`. Abre `http://localhost:8501/BI/CostoLogistico`. Las credenciales se leen del `.env` en la ruta fija de `app/datos.py`
 (`RUTA_ENV`), solo estas variables: `SF_USER`, `SF_ACCOUNT`, `SF_PRIVATE_KEY_PATH` (llave `.p8`), `SF_ROLE`,
 `SF_WAREHOUSE`. Ese archivo nunca se sube al repo. Tras un `git pull`, limpia el caché de Streamlit (tecla **C** en la app).
 

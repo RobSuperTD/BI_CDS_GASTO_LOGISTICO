@@ -6,6 +6,8 @@ Snowflake: da una fila por mes y cliente. El tablero usa las mismas reglas (todo
 de POR_CLIENTE) y cambia solo el SELECT final, para traer una fila por transporte y cliente: con
 ese detalle los filtros, los conteos y el histórico de un cliente se calculan aquí, en pandas.
 
+  - El gasto de cada transporte se reparte entre sus entregas según las pacas equivalentes
+    (todo llevado a pacas: una bolsa pesa su fracción de paca).
   - Costo logístico = flete + descargue + standby; adicionales y otros entran solo si se pide.
   - Porcentaje = costo / venta de los viajes que tienen gasto. Un viaje sin gasto no tiene
     documento en la VI11: su venta no entra al denominador, para no bajar el porcentaje con
@@ -63,7 +65,8 @@ SELECT R.FECHA_TRANSPORTE,
        COUNT(DISTINCT R.ID_ENTREGA)                             AS ENTREGAS,
        SUM(R.PACAS)::FLOAT                                      AS PACAS,
        SUM(R.BOLSAS)::FLOAT                                     AS BOLSAS,
-       SUM(R.VENTA)::FLOAT                                      AS VENTA,
+       SUM(R.PACAS_EQUIVALENTES)::FLOAT                         AS PACAS_EQUIVALENTES,
+       SUM(R.VENTA)::FLOAT                                     AS VENTA,
        BOOLOR_AGG(R.LIQUIDADO)                                  AS LIQUIDADO,
        COALESCE(SUM(R.FLETE * R.PARTICIPACION), 0)::FLOAT       AS FLETE,
        COALESCE(SUM(R.DESCARGUE * R.PARTICIPACION), 0)::FLOAT   AS DESCARGUE,
@@ -123,7 +126,7 @@ def preparar(crudo: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     que el periodo está incompleto.
     """
     t = crudo.copy()
-    for col in ["ENTREGAS", "PACAS", "BOLSAS", "VENTA", *COMPONENTES]:
+    for col in ["ENTREGAS", "PACAS", "BOLSAS", "PACAS_EQUIVALENTES", "VENTA", *COMPONENTES]:
         t[col] = pd.to_numeric(t[col], errors="coerce").fillna(0.0).astype(float)
     t["FECHA_TRANSPORTE"] = pd.to_datetime(t["FECHA_TRANSPORTE"])
     t["Anio"] = t["FECHA_TRANSPORTE"].dt.year.astype(int)
@@ -149,7 +152,7 @@ def cargar_datos() -> dict:
 
 
 # ============================================================================ filtros y agregados
-_SUMAS = ["ENTREGAS", "PACAS", "BOLSAS", "VENTA", "VENTA_CON_GASTO", *COMPONENTES]
+_SUMAS = ["ENTREGAS", "PACAS", "BOLSAS", "PACAS_EQUIVALENTES", "VENTA", "VENTA_CON_GASTO", *COMPONENTES]
 _FILTROS = {"anios": "Anio", "meses": "Mes", "unidades": "UNIDAD_COMERCIAL", "clientes": "CLIENTE",
             "poblaciones": "POBLACION"}
 
