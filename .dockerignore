@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.env.*
+*.p8
+**/__pycache__
+*.pyc
+*.log
+.venv
+venv
+.streamlit/secrets.toml
+README.md

@@ -1,0 +1,14 @@
+.env
+.env.*
+*.p8
+__pycache__/
+*.pyc
+*.log
+.venv/
+venv/
+.streamlit/secrets.toml
+.claude/
+
+# Datos de clientes y material de trabajo: no van al repositorio
+datos/
+transcripcion-*.md
