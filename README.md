@@ -1,4 +1,4 @@
-# Costo Logístico por Cliente
+# Costo Logístico de Distribución
 
 Tablero Streamlit (nativo, sin iframes) conectado a Snowflake. Responde cuánto nos cuesta entregarle a cada cliente:
 reparte el gasto de cada orden de transporte (flete, descargue, standby, adicionales y otros de la VI11) entre los
@@ -96,8 +96,8 @@ pip install -r requirements.txt
 python -m streamlit run app\main.py
 ```
 Se arranca con `python -m streamlit` y no con `streamlit` a secas: en los equipos de la organización el Control de
-aplicaciones de Windows bloquea `streamlit.exe`. Abre `http://localhost:8501/BI/CostoLogistico`. Las credenciales se leen del `.env` en la ruta fija de `app/datos.py`
-(`RUTA_ENV`), solo estas variables: `SF_USER`, `SF_ACCOUNT`, `SF_PRIVATE_KEY_PATH` (llave `.p8`), `SF_ROLE`,
+aplicaciones de Windows bloquea `streamlit.exe`. Abre `http://localhost:8501/BI/CostoLogistico`. Las credenciales se leen del `.env` de la carpeta `Snowflake` que está junto al repo
+(`RUTA_ENV` en `app/datos.py`), solo estas variables: `SF_USER`, `SF_ACCOUNT`, `SF_PRIVATE_KEY_PATH` (llave `.p8`), `SF_ROLE`,
 `SF_WAREHOUSE`. Ese archivo nunca se sube al repo. Tras un `git pull`, limpia el caché de Streamlit (tecla **C** en la app).
 
 ## Estructura
@@ -105,77 +105,55 @@ aplicaciones de Windows bloquea `streamlit.exe`. Abre `http://localhost:8501/BI/
 app/main.py       la página: encabezado, filtros, KPIs, gráficos y tablas
 app/datos.py      datos: consulta a Snowflake (caché de 1 hora), filtros y agregados; sin nada visual
 app/ui.py         piezas visuales: formatos, tarjetas, KPIs, tablas con descarga a Excel y gráficos
+app/recursos.py   estilos (CSS) y logo en base64, dentro del código: no hay archivos estáticos
 app/sql/          costo_logistico_por_cliente.sql: reglas validadas; se puede correr tal cual en Snowflake
-app/assets/       estilos.css y logo
-.streamlit/       tema y ruta /BI/CostoLogistico
+                  sp_costo_logistico_distribucion.sql: el procedimiento que se crea en Snowflake (se genera de la consulta)
+.streamlit/       tema y ruta /BI/CostoLogistico (solo en local)
 Dockerfile, deploy.sh, deploy.conf, requirements.txt   publicación en el servidor de BI
 ```
 Para agregar una tabla basta una llamada a `ui.tabla` con sus columnas como `(título, campo, tipo)`: el tipo define
 cómo se pinta en pantalla y el formato con el que baja a Excel.
 
 ## Entrega para publicación
-El tablero se publica en el servidor de BI (EC2 Linux), detrás de MS_BI, y la publicación se pide por ticket. La app no
-maneja login: la sesión y el permiso los resuelve MS_BI.
+El tablero se publica en el servidor de BI, detrás de MS_BI. La app no maneja login: la sesión y el permiso los resuelve
+MS_BI. El responsable de BI gestiona el puerto, la ruta, el permiso en CONECTA, la configuración del servidor, el
+despliegue y la validación; este repositorio entrega la app.
 
 | Dato | Valor |
 |---|---|
-| Repositorio | `juanfernandopatino/BI_CDS_GASTO_LOGISTICO`, rama `main` |
-| `APP_NAME` | `Dash_Costo_Logistico` |
-| `RUTA` | `CostoLogistico` → `https://app.administracionsuper.com:8443/BI/CostoLogistico/` |
-| `PUERTO` | `8506` (propuesto; confirmar que está libre) |
-| `PERMISO_ID` | por asignar: lo define quien administra los permisos de CONECTA |
+| Repositorio | `RobSuperTD/BI_CDS_GASTO_LOGISTICO`. Los cambios van por rama y Pull Request, nunca directo a `main` |
+| Nombre del tablero | Costo Logístico de Distribución |
+| Ruta propuesta | `/BI/CostoLogistico` |
+| Área | Logística de Distribución, Cadena de Suministros |
+| Quiénes lo ven | la lista de personas va en la solicitud de publicación, no en el repositorio |
+| Fuente de datos | Snowflake, solo lectura (tablas en "Fuentes") |
+| Memoria | entre 210 y 240 MB con una sesión abierta, medido en local (Windows); cabe en el tope de 512 MB |
+| Python | 3.12 en el servidor. Probado en local con Python 3.12.10 y las versiones exactas de `requirements.txt`, contra Snowflake |
 
-**Pasos para quien lo monta**
-1. Subir a `/opt/apps/Dash_Costo_Logistico/`: `app/`, `.streamlit/` (trae la ruta `/BI/CostoLogistico`; sin ella la
-   imagen no construye), `Dockerfile`, `.dockerignore`, `requirements.txt`, `deploy.sh` y `deploy.conf`.
-2. Crear `/opt/config/Dash_Costo_Logistico/.env` con las variables `SF_USER`, `SF_ACCOUNT`, `SF_PRIVATE_KEY_PATH`,
-   `SF_ROLE` y `SF_WAREHOUSE` **sin comillas**, y dejar la llave `.p8` en esa misma carpeta. `deploy.sh` monta la
-   carpeta en el contenedor (solo lectura, misma ruta), así que
-   `SF_PRIVATE_KEY_PATH=/opt/config/Dash_Costo_Logistico/<llave>.p8`.
-3. Registrar el permiso en `/opt/config/MS_BI/permisos.json` (`"/BI/CostoLogistico": "<PERMISO_ID>"`) y reiniciar
-   MS_BI (`docker restart ms_bi`).
-4. Confirmar que el puerto 8506 está libre y desplegar:
-   `sed -i 's/\r$//' deploy.sh deploy.conf && chmod +x deploy.sh && ./deploy.sh`. El healthcheck debe dar 200 en
-   `/BI/CostoLogistico/_stcore/health`.
-5. Agregar en el Nginx del EC2 (`/etc/nginx/conf.d/bi-backend.conf`) el bloque de abajo y recargar
-   (`sudo nginx -t && sudo systemctl reload nginx`). El Nginx de Windows no se toca.
-6. Agregar el enlace en el hub de CONECTA.
+**Cómo cumple el estándar**
+- `requirements.txt` con versiones fijas, las mismas con las que se probó en local; pandas 2.x.
+- Sin credenciales en el repositorio: la conexión lee `SF_USER`, `SF_ACCOUNT`, `SF_PRIVATE_KEY_PATH`, `SF_ROLE` y
+  `SF_WAREHOUSE` de variables de entorno.
+- Solo lectura. No escribe archivos en disco: el Excel de cada tabla se arma en memoria.
+- Menú y botón Deploy de Streamlit ocultos. No tiene panel lateral.
+- Colores, fuentes y estilos van como CSS dentro del código y el logo va incrustado en base64 (`app/recursos.py`).
+  La app no lee ningún archivo de imagen ni de estilos.
+  No depende del tema de `.streamlit/config.toml`, que solo sirve en local (ruta y tema).
+- La hora de "Datos actualizados al" está fijada en zona Bogotá en el código, aunque el servidor corra en UTC.
+- Caché con `ttl` de 1 hora y `max_entries=1`. Trae solo los últimos seis meses completos, una fila por transporte y
+  cliente: unas 21.000 filas, 8 MB.
 
-```nginx
-location = /BI/CostoLogistico { return 301 /BI/CostoLogistico/; }
-
-location /BI/CostoLogistico/ {
-    auth_request /_authcheck;
-    error_page 401 = @login;
-    error_page 403 /__forbidden.html;
-
-    proxy_pass http://127.0.0.1:8506;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade            $http_upgrade;
-    proxy_set_header Connection         "upgrade";
-    proxy_set_header Host               $host;
-    proxy_set_header X-Real-IP          $remote_addr;
-    proxy_set_header X-Forwarded-For    $proxy_add_x_forwarded_for;
-    proxy_set_header X-Forwarded-Proto  $scheme;
-    proxy_read_timeout 3600s;
-    proxy_send_timeout 3600s;
-}
-```
-
-**Diferencias frente al instructivo genérico**
-- Hay que subir también la carpeta `.streamlit/` y el `.dockerignore`: el instructivo no los lista.
-- Las credenciales van como `.env` + llave `.p8` en `/opt/config/Dash_Costo_Logistico/`, no como `secrets.toml`.
-- Snowflake: usuario de servicio con llave `.p8` (un usuario personal pide el autenticador Duo). Su rol debe poder leer
+**Pendiente con el responsable de BI**
+- **Stored procedure:** el SQL está listo en `app/sql/sp_costo_logistico_distribucion.sql`; solo hay que poner el
+  esquema de Streamlit donde dice `<BASE>.<ESQUEMA>`. Mientras no exista en Snowflake, la app envía la consulta de
+  `app/sql/costo_logistico_por_cliente.sql`; cuando exista, se cambia la app para que lo llame con `CALL`.
+- **Conexión estándar de servicio:** ajustar los nombres de las variables a los de esa conexión. El rol debe poder leer
   `DB_EXCELENCIAYEFECTIVIDADORGANIZACIONAL`, `DB_GENERACIONVALOR` y `DB_DESARROLLOMARCASYMERCADOS`.
-- Nunca van credenciales, `.env` ni llaves en el repositorio ni en el ticket.
+- **Archivos de despliegue:** `Dockerfile`, `deploy.sh` y `.dockerignore` son los del tablero de OTIF; se reemplazan por
+  la plantilla del servidor, y de ahí solo cambia `deploy.conf`.
 
-**Lo que no se puede probar antes:** la construcción de la imagen Docker y la conexión a Snowflake desde el servidor
-se confirman en el primer despliegue.
-
-El contenedor corre con hora de Colombia (`TZ=America/Bogota` en el `Dockerfile`): de ahí sale "Datos actualizados al".
-`requirements.txt` trae las mismas versiones fijas del tablero de OTIF (las que ya corren en el servidor). La prueba en
-local de este tablero se hizo con el entorno compartido (Streamlit 1.60, pandas 2.3, Plotly 6.9): antes de publicar,
-probar una vez con las versiones del `requirements.txt`.
+**Lo que no se puede probar antes:** la construcción de la imagen en Linux y la conexión a Snowflake desde el
+servidor se confirman en el primer despliegue.
 
 ## Identidad visual (Somos Super)
 Colores, tipografía y logo según el manual de identidad Somos Super:
@@ -183,6 +161,6 @@ Colores, tipografía y logo según el manual de identidad Somos Super:
   celeste `#008FD0`, verde `#8CB136`, naranja `#CD7408`, morado `#87007E` y dorado `#DFA600`. Cada componente del
   gasto lleva siempre el mismo color (`COLOR_COMPONENTE` en `app/ui.py`). El rojo se usa solo para lo que pasa el umbral.
 - **Tipografía:** títulos en Baloo 2, cuerpo en Dosis y tablas en Century Gothic (respaldo Nunito), cargadas de
-  Google Fonts en `app/assets/estilos.css`; los gráficos usan Dosis.
-- **Logo:** `app/assets/logo_somos_super_blanco.png` (versión blanca, la indicada sobre fondo azul), sin sombras ni
+  Google Fonts en el CSS de `app/recursos.py`; los gráficos usan Dosis.
+- **Logo:** incrustado en base64 en `app/recursos.py` (versión blanca, la indicada sobre fondo azul), sin sombras ni
   brillos que lo alteren.

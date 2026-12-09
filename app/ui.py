@@ -1,27 +1,25 @@
 """Piezas visuales del tablero: estilos, formatos, encabezado, tarjetas, KPIs, tablas con descarga y gráficos.
 
-Identidad Somos Super: los estilos están en assets/estilos.css y el logo en assets/. Cada componente
-del gasto lleva siempre el mismo color. Los gráficos usan un solo eje: los pesos y el porcentaje
+Identidad Somos Super: los estilos (CSS) y el logo (base64) están en recursos.py, dentro del código,
+porque el servidor no sirve archivos estáticos. Cada componente del gasto lleva siempre el mismo color. Los gráficos usan un solo eje: los pesos y el porcentaje
 van en gráficos separados, para que ninguna escala se lea contra la otra.
 """
 
 from __future__ import annotations
 
-import base64
 import html
 import io
 import re
 import unicodedata
 from contextlib import contextmanager
-from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+import recursos
 from datos import COMPONENTES, MESES
 
-ASSETS = Path(__file__).parent / "assets"
 AZUL, TEXTO, GRIS, REJILLA = "#0033A0", "#2C2C2C", "#6B7280", "#E8ECF2"
 # Colores del manual Somos Super, en un orden que se distingue bien entre vecinos (también con daltonismo)
 COLOR_COMPONENTE = {"FLETE": "#0033A0", "DESCARGUE": "#CD7408", "STANDBY": "#008FD0",
@@ -30,7 +28,7 @@ MAX_FILAS = 500  # filas que se pintan en una tabla; el Excel las trae todas
 
 
 def estilos() -> None:
-    st.markdown(f"<style>{(ASSETS / 'estilos.css').read_text(encoding='utf-8')}</style>", unsafe_allow_html=True)
+    st.markdown(f"<style>{recursos.CSS}</style>", unsafe_allow_html=True)
 
 
 def _slug(nombre: str) -> str:
@@ -99,9 +97,8 @@ def color_frente_al_umbral(pct, umbral: float) -> str:
 # ============================================================================ bloques de la página
 def encabezado(titulo: str, subtitulo: str, actualizado=None) -> str:
     """Franja azul con el logo blanco (el indicado sobre fondo azul), el título y la fecha de los datos."""
-    logo = base64.b64encode((ASSETS / "logo_somos_super_blanco.png").read_bytes()).decode()
     sello = f'<div class="updated">Datos actualizados al <b>{fecha_larga(actualizado)}</b></div>' if actualizado else ""
-    return (f'<div class="hero"><img class="logo" src="data:image/png;base64,{logo}" alt="Somos Super">'
+    return (f'<div class="hero"><img class="logo" src="data:image/png;base64,{recursos.LOGO_BLANCO}" alt="Somos Super">'
             f'<h1>{html.escape(titulo)}</h1><div class="bar"></div>'
             f'<div class="sub">{html.escape(subtitulo)}</div>{sello}</div>')
 

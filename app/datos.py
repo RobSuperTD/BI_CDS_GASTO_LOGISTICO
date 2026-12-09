@@ -1,4 +1,4 @@
-"""Datos del tablero Costo Logístico por Cliente: consulta a Snowflake, filtros y agregados (sin UI).
+"""Datos del tablero Costo Logístico de Distribución: consulta a Snowflake, filtros y agregados (sin UI).
 
 La consulta es una sola: app/sql/costo_logistico_por_cliente.sql. Ese archivo tiene las reglas
 de venta, gasto y reparto validadas contra SAP (ZSD010 y VI11) y se puede correr tal cual en
@@ -22,7 +22,7 @@ calculan aquí, en pandas.
 from __future__ import annotations
 
 import os
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -37,12 +37,13 @@ COMPONENTES = {"FLETE": "Flete", "DESCARGUE": "Descargue", "STANDBY": "Standby",
 UMBRAL_DEFECTO = 5.0  # meta de Logística: % sobre la venta a partir del cual se revisa si conviene atender directo
 SOBRE, DENTRO, SIN_GASTO = "Sobre el umbral", "Dentro del umbral", "Sin gasto"
 ESTADOS = [SOBRE, DENTRO, SIN_GASTO]
+HORA_COLOMBIA = timezone(timedelta(hours=-5))  # el servidor corre en UTC; Colombia no cambia de hora
 
 # ============================================================================ Snowflake
-# En local, las variables SF_* se leen del .env de la ruta fija (solo esas cinco); en el servidor
-# ese archivo no existe y llegan como variables de entorno del contenedor.
-RUTA_ENV = r"C:\Users\fernando.patino\OneDrive - SUPER DE ALIMENTOS S A\Documentos\Proyectos\Snowflake\.env"
-if os.path.exists(RUTA_ENV):
+# En local, las variables SF_* se leen del .env de la carpeta Snowflake que está junto al repo
+# (solo esas cinco); en el servidor ese archivo no existe y llegan como variables de entorno.
+RUTA_ENV = Path(__file__).resolve().parents[2] / "Snowflake" / ".env"
+if RUTA_ENV.exists():
     _env = dotenv_values(RUTA_ENV)
     for _variable in ("SF_USER", "SF_ACCOUNT", "SF_PRIVATE_KEY_PATH", "SF_ROLE", "SF_WAREHOUSE"):
         if _env.get(_variable) and not os.getenv(_variable):
@@ -145,11 +146,11 @@ def preparar(crudo: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
     return t[~falta].drop(columns=["SIN_PEDIDO", "ID_CLIENTE"]).reset_index(drop=True), sin_pedido
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=3600, max_entries=1, show_spinner=False)
 def cargar_datos() -> dict:
     """Transportes de los últimos seis meses completos, ya preparados, con la hora de la carga (caché de 1 hora)."""
     tabla, sin_pedido = preparar(_consultar(sql_tablero()))
-    return {"tabla": tabla, "sin_pedido": sin_pedido, "actualizado": datetime.now()}
+    return {"tabla": tabla, "sin_pedido": sin_pedido, "actualizado": datetime.now(HORA_COLOMBIA)}
 
 
 # ============================================================================ filtros y agregados

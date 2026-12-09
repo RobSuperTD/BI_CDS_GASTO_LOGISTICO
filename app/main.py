@@ -1,4 +1,4 @@
-"""Tablero Costo Logístico por Cliente: la página.
+"""Tablero Costo Logístico de Distribución (costo logístico por cliente): la página.
 
 Orden: encabezado -> carga -> filtros -> KPIs -> evolución mensual -> tablas.
 Los filtros se aplican solo al pulsar "Aplicar filtros". Los cálculos están en datos.py y las
@@ -12,13 +12,13 @@ import streamlit as st
 import datos
 import ui
 
-TITULO, SUBTITULO = "COSTO LOGÍSTICO POR CLIENTE", "Logística • Cadena de Suministros"
+TITULO, SUBTITULO = "COSTO LOGÍSTICO DE DISTRIBUCIÓN", "Logística de Distribución • Cadena de Suministros"
 TOP_CLIENTES = 15
 # Definidos por Logística, no son filtros: al costo entra todo el gasto y el umbral es la meta.
 comp, umbral = list(datos.COMPONENTES), datos.UMBRAL_DEFECTO
 DETALLE_COSTO = " + ".join(datos.COMPONENTES.values()).capitalize()  # 'Flete + descargue + standby + adicionales + otros'
 
-st.set_page_config(page_title="Costo Logístico por Cliente", layout="wide")
+st.set_page_config(page_title="Costo Logístico de Distribución", layout="wide")
 ui.estilos()
 header = st.empty()
 header.markdown(ui.encabezado(TITULO, SUBTITULO), unsafe_allow_html=True)
