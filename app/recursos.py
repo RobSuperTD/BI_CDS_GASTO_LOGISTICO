@@ -5,7 +5,7 @@ como CSS que la app inyecta en la página y el logo va incrustado en base64.
 """
 
 CSS = """
-/* Estilos del tablero Costo Logístico de Distribución (identidad Somos Super).
+/* Estilos del tablero Gasto Logístico de Distribución (identidad Somos Super).
    Títulos: Baloo 2 · Cuerpo: Dosis · Tablas: Century Gothic (respaldo: Nunito).
    Azul #0033A0 · Amarillo #F9DC0A · Celeste #008FD0 · Verde #8CB136 · Naranja #CD7408 · Dorado #DFA600 */
 @import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&family=Dosis:wght@400;500;600;700&family=Nunito:wght@400;600;700;800&display=swap');

@@ -1,4 +1,4 @@
-# Costo Logístico de Distribución
+# Gasto Logístico de Distribución
 
 Tablero Streamlit (nativo, sin iframes) conectado a Snowflake. Responde cuánto nos cuesta entregarle a cada cliente:
 reparte el gasto de cada orden de transporte (flete, descargue, standby, adicionales y otros de la VI11) entre los
@@ -96,7 +96,7 @@ pip install -r requirements.txt
 python -m streamlit run app\main.py
 ```
 Se arranca con `python -m streamlit` y no con `streamlit` a secas: en los equipos de la organización el Control de
-aplicaciones de Windows bloquea `streamlit.exe`. Abre `http://localhost:8501/BI/CostoLogistico`. Las credenciales se leen del `.env` de la carpeta `Snowflake` que está junto al repo
+aplicaciones de Windows bloquea `streamlit.exe`. Abre `http://localhost:8501/BI/GastoLogisticoDistribucion`. Las credenciales se leen de `.streamlit/secrets.toml` (sección `[snowflake]`, igual que en el servidor) o, si no existe, del `.env` de la carpeta `Snowflake` que está junto al repo
 (`RUTA_ENV` en `app/datos.py`), solo estas variables: `SF_USER`, `SF_ACCOUNT`, `SF_PRIVATE_KEY_PATH` (llave `.p8`), `SF_ROLE`,
 `SF_WAREHOUSE`. Ese archivo nunca se sube al repo. Tras un `git pull`, limpia el caché de Streamlit (tecla **C** en la app).
 
@@ -108,7 +108,7 @@ app/ui.py         piezas visuales: formatos, tarjetas, KPIs, tablas con descarga
 app/recursos.py   estilos (CSS) y logo en base64, dentro del código: no hay archivos estáticos
 app/sql/          costo_logistico_por_cliente.sql: reglas validadas; se puede correr tal cual en Snowflake
                   sp_costo_logistico_distribucion.sql: el procedimiento que se crea en Snowflake (se genera de la consulta)
-.streamlit/       tema y ruta /BI/CostoLogistico (solo en local)
+.streamlit/       tema y ruta /BI/GastoLogisticoDistribucion (solo en local)
 Dockerfile, deploy.sh, deploy.conf, requirements.txt   publicación en el servidor de BI
 ```
 Para agregar una tabla basta una llamada a `ui.tabla` con sus columnas como `(título, campo, tipo)`: el tipo define
@@ -122,8 +122,9 @@ despliegue y la validación; este repositorio entrega la app.
 | Dato | Valor |
 |---|---|
 | Repositorio | `RobSuperTD/BI_CDS_GASTO_LOGISTICO`. Los cambios van por rama y Pull Request, nunca directo a `main` |
-| Nombre del tablero | Costo Logístico de Distribución |
-| Ruta propuesta | `/BI/CostoLogistico` |
+| Nombre del tablero | Gasto Logístico de Distribución |
+| Ruta | `/BI/GastoLogisticoDistribucion` → https://app.administracionsuper.com:8443/BI/GastoLogisticoDistribucion/ |
+| Servidor | `APP_NAME=BI_CDS_GASTO_LOGISTICO`, puerto `8521`, `MEM_LIMIT=512m` (`deploy.conf`) |
 | Área | Logística de Distribución, Cadena de Suministros |
 | Quiénes lo ven | la lista de personas va en la solicitud de publicación, no en el repositorio |
 | Fuente de datos | Snowflake, solo lectura (tablas en "Fuentes") |
@@ -132,8 +133,11 @@ despliegue y la validación; este repositorio entrega la app.
 
 **Cómo cumple el estándar**
 - `requirements.txt` con versiones fijas, las mismas con las que se probó en local; pandas 2.x.
-- Sin credenciales en el repositorio: la conexión lee `SF_USER`, `SF_ACCOUNT`, `SF_PRIVATE_KEY_PATH`, `SF_ROLE` y
-  `SF_WAREHOUSE` de variables de entorno.
+- Sin credenciales en el repositorio: en el servidor la conexión lee `[snowflake]` de `st.secrets` (conexión de
+  servicio `USR_STREAMLIT` / `ROL_STREAMLIT` / `WH_STREAMLIT`, montada desde `/opt/config/BI_CDS_GASTO_LOGISTICO/`).
+- Los datos llegan por un procedimiento: `CALL DB_STREAMLIT.TABLEAUDATASOURCE_CADENASUMINISTRO.STR_TDS_SP_CDS_GASTO_LOGISTICO_DISTRIBUCION()`,
+  creado con `app/sql/sp_costo_logistico_distribucion.sql`. Si cambian las reglas de `costo_logistico_por_cliente.sql`,
+  hay que regenerar ese archivo y volver a crear el procedimiento.
 - Solo lectura. No escribe archivos en disco: el Excel de cada tabla se arma en memoria.
 - Menú y botón Deploy de Streamlit ocultos. No tiene panel lateral.
 - Colores, fuentes y estilos van como CSS dentro del código y el logo va incrustado en base64 (`app/recursos.py`).
@@ -143,14 +147,11 @@ despliegue y la validación; este repositorio entrega la app.
 - Caché con `ttl` de 1 hora y `max_entries=1`. Trae solo los últimos seis meses completos, una fila por transporte y
   cliente: unas 21.000 filas, 8 MB.
 
-**Pendiente con el responsable de BI**
-- **Stored procedure:** el SQL está listo en `app/sql/sp_costo_logistico_distribucion.sql`; solo hay que poner el
-  esquema de Streamlit donde dice `<BASE>.<ESQUEMA>`. Mientras no exista en Snowflake, la app envía la consulta de
-  `app/sql/costo_logistico_por_cliente.sql`; cuando exista, se cambia la app para que lo llame con `CALL`.
-- **Conexión estándar de servicio:** ajustar los nombres de las variables a los de esa conexión. El rol debe poder leer
-  `DB_EXCELENCIAYEFECTIVIDADORGANIZACIONAL`, `DB_GENERACIONVALOR` y `DB_DESARROLLOMARCASYMERCADOS`.
-- **Archivos de despliegue:** `Dockerfile`, `deploy.sh` y `.dockerignore` son los del tablero de OTIF; se reemplazan por
-  la plantilla del servidor, y de ahí solo cambia `deploy.conf`.
+**Publicación**
+- `Dockerfile`, `deploy.sh` y `.dockerignore` son las plantillas del servidor de BI; solo cambia `deploy.conf`.
+- `starlette` va fijo en `requirements.txt` (`streamlit` no la fija y una versión nueva puede romper la app).
+- `ROL_STREAMLIT`, dueño del procedimiento, debe poder leer `DB_EXCELENCIAYEFECTIVIDADORGANIZACIONAL`,
+  `DB_GENERACIONVALOR` y `DB_DESARROLLOMARCASYMERCADOS`.
 
 **Lo que no se puede probar antes:** la construcción de la imagen en Linux y la conexión a Snowflake desde el
 servidor se confirman en el primer despliegue.

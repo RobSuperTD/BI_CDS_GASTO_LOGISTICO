@@ -5,3 +5,4 @@ plotly==6.9.0
 snowflake-connector-python==4.6.0
 python-dotenv==1.2.2
 openpyxl==3.1.5
+starlette==0.46.0
