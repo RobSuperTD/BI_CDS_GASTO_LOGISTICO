@@ -6,7 +6,7 @@ textColor = "#2C2C2C"
 font = "sans serif"
 
 [server]
-baseUrlPath = "BI/CostoLogistico"
+baseUrlPath = "BI/GastoLogisticoDistribucion"
 enableCORS = false
 enableXsrfProtection = false
 headless = true

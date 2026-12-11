@@ -1,23 +1,22 @@
-/* Procedimiento del tablero Costo Logístico de Distribución (/BI/CostoLogistico).
+/* Procedimiento del tablero Gasto Logístico de Distribución (/BI/GastoLogisticoDistribucion).
 
    Solo lectura. Devuelve una fila por transporte y cliente de los últimos seis meses completos
    (sin el mes en curso), con la venta y la parte del gasto del transporte que le toca al cliente.
    El tablero filtra y suma sobre ese resultado.
 
-   Antes de crearlo: reemplazar <BASE>.<ESQUEMA> por el esquema de Streamlit.
-   El tablero lo llama así:  CALL <BASE>.<ESQUEMA>.SP_COSTO_LOGISTICO_DISTRIBUCION()
+   El tablero lo llama así:  CALL DB_STREAMLIT.TABLEAUDATASOURCE_CADENASUMINISTRO.STR_TDS_SP_CDS_GASTO_LOGISTICO_DISTRIBUCION()
 
    Columnas: FECHA_TRANSPORTE, ID_TRANSPORTE, ID_CLIENTE, CLIENTE, UNIDAD_COMERCIAL, POBLACION,
    ENTREGAS, PACAS, BOLSAS, PACAS_EQUIVALENTES, VENTA_FACTURADA, NOTAS_CREDITO, LIQUIDADO, FLETE,
    DESCARGUE, STANDBY, ADICIONALES, OTROS, SIN_PEDIDO.
 
    Lee de DB_EXCELENCIAYEFECTIVIDADORGANIZACIONAL, DB_GENERACIONVALOR y
-   DB_DESARROLLOMARCASYMERCADOS: el rol dueño del procedimiento debe poder leer las tres.
+   DB_DESARROLLOMARCASYMERCADOS: el rol dueño del procedimiento (ROL_STREAMLIT) debe poder leer las tres.
 
    Las reglas de venta, gasto y reparto están documentadas y validadas contra SAP en
    costo_logistico_por_cliente.sql. Este archivo se genera de esa consulta: si ella cambia,
    hay que volver a generarlo y a crear el procedimiento. */
-CREATE OR REPLACE PROCEDURE <BASE>.<ESQUEMA>.SP_COSTO_LOGISTICO_DISTRIBUCION()
+CREATE OR REPLACE PROCEDURE DB_STREAMLIT.TABLEAUDATASOURCE_CADENASUMINISTRO.STR_TDS_SP_CDS_GASTO_LOGISTICO_DISTRIBUCION()
 RETURNS TABLE ()
 LANGUAGE SQL
 AS

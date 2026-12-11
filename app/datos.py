@@ -1,4 +1,4 @@
-"""Datos del tablero Costo Logístico de Distribución: consulta a Snowflake, filtros y agregados (sin UI).
+"""Datos del tablero Gasto Logístico de Distribución: consulta a Snowflake, filtros y agregados (sin UI).
 
 La consulta es una sola: app/sql/costo_logistico_por_cliente.sql. Ese archivo tiene las reglas
 de venta, gasto y reparto validadas contra SAP (ZSD010 y VI11) y se puede correr tal cual en
@@ -49,6 +49,10 @@ if RUTA_ENV.exists():
         if _env.get(_variable) and not os.getenv(_variable):
             os.environ[_variable] = _env[_variable]
 
+# El tablero solo llama al procedimiento. Se crea con app/sql/sp_costo_logistico_distribucion.sql,
+# que sale de sql_tablero(): si cambian las reglas de la consulta, hay que regenerarlo y volver a crearlo.
+SP = "DB_STREAMLIT.TABLEAUDATASOURCE_CADENASUMINISTRO.STR_TDS_SP_CDS_GASTO_LOGISTICO_DISTRIBUCION"
+
 RUTA_SQL = Path(__file__).parent / "sql" / "costo_logistico_por_cliente.sql"
 _CORTE = "POR_CLIENTE AS ("
 
@@ -95,16 +99,30 @@ def sql_tablero() -> str:
     return sql.split(_CORTE, 1)[0].rstrip().rstrip(",") + SELECT_TABLERO
 
 
+def _credenciales() -> dict:
+    """En el servidor: [snowflake] de st.secrets (conexión estándar USR_STREAMLIT / ROL_STREAMLIT /
+    WH_STREAMLIT, montada desde /opt/config/<APP_NAME>/). En local, si no hay secrets.toml: las
+    variables SF_* del .env."""
+    try:
+        sf = st.secrets["snowflake"]
+    except (KeyError, FileNotFoundError, st.errors.StreamlitSecretNotFoundError):
+        sf = None
+    if sf is not None:
+        credenciales = {"user": sf["user"], "account": sf["account"], "role": sf["role"],
+                        "warehouse": sf["warehouse"], "private_key_file": sf["priv_key_path"]}
+        if sf.get("priv_key_passphrase"):
+            credenciales["private_key_file_pwd"] = sf["priv_key_passphrase"]
+        return credenciales
+    return {"user": os.getenv("SF_USER"), "account": os.getenv("SF_ACCOUNT"), "role": os.getenv("SF_ROLE"),
+            "warehouse": os.getenv("SF_WAREHOUSE"), "private_key_file": os.getenv("SF_PRIVATE_KEY_PATH")}
+
+
 def _consultar(sql: str) -> pd.DataFrame:
     """Conexión por llave privada .p8. Se lee con fetchall(): no depende de Arrow, que en algunos
     equipos Windows está bloqueado."""
     import snowflake.connector
 
-    conexion = snowflake.connector.connect(
-        user=os.getenv("SF_USER"), account=os.getenv("SF_ACCOUNT"), authenticator="SNOWFLAKE_JWT",
-        private_key_file=os.getenv("SF_PRIVATE_KEY_PATH"), role=os.getenv("SF_ROLE"),
-        warehouse=os.getenv("SF_WAREHOUSE"),
-    )
+    conexion = snowflake.connector.connect(authenticator="SNOWFLAKE_JWT", **_credenciales())
     try:
         cursor = conexion.cursor()
         cursor.execute(sql)
@@ -149,7 +167,7 @@ def preparar(crudo: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
 @st.cache_data(ttl=3600, max_entries=1, show_spinner=False)
 def cargar_datos() -> dict:
     """Transportes de los últimos seis meses completos, ya preparados, con la hora de la carga (caché de 1 hora)."""
-    tabla, sin_pedido = preparar(_consultar(sql_tablero()))
+    tabla, sin_pedido = preparar(_consultar(f"CALL {SP}()"))
     return {"tabla": tabla, "sin_pedido": sin_pedido, "actualizado": datetime.now(HORA_COLOMBIA)}
 
 
